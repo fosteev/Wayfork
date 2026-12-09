@@ -4,7 +4,8 @@
 > 2026-09-08** (macOS DMG + both MSIs + the bundle on the GitHub release, all three CI runs
 > green) · the two live checks below are still owed and are the only thing between this and
 > "done" for the four kinds; **stage 7 (subscriptions) approved 2026-09-12** and in
-> progress; stage 8 stays optional
+> progress; stage 8 stays optional; **stage 7b (device-limited subscriptions) approved
+> 2026-12-09** and in progress
 
 ## Goal
 
@@ -393,6 +394,64 @@ Decisions:
 their servers on both platforms, with masked links and a per-line reason for what was
 skipped; the fixture covers plain, base64 standard, base64 URL-safe unpadded, mixed
 good/bad lines, an empty body and a non-list body.
+
+### 7b. Device-limited subscriptions *(added and approved 2026-12-09)*
+
+Trigger: the maintainer's own subscription, on a Remnawave panel with the HWID device limit
+on. Fetched with any User-Agent and no `x-hwid`, it returns `200` and six base64
+`vless://…@0.0.0.0:1` lines whose names say "device not supported, the client sent no
+device ID, use Happ or INCY", with `x-hwid-not-supported: true` in the response headers.
+Stage 7 would offer those six lines as tunnels. Feature text in [ROADMAP.md](../ROADMAP.md)
+§ F13; design in [design/04-tunnels.md](../design/04-tunnels.md) § Device ID and provider
+notices, [design/02-ux.md](../design/02-ux.md) (sheet paragraph, error catalogue) and
+[design/08-windows.md](../design/08-windows.md).
+
+Decisions:
+- **Send the standard device headers, not a borrowed identity.** `x-hwid`, `x-device-os`,
+  `x-ver-os`, `x-device-model` — the set Happ introduced and Remnawave documents — on every
+  subscription fetch. The User-Agent stays `Wayfork/<version>`. Whether this provider then
+  serves the list to a non-Happ UA is the live check below; if it does not, that is the
+  provider's policy, and the sheet shows its notice.
+- **One device ID per provider, derived, never stored.** SHA-256 of a fixed label, the
+  machine ID (`IOPlatformUUID` / `MachineGuid`) and the subscription host, cut to 32 hex
+  characters. Stable across reinstalls (no extra device slot), unrelated between
+  providers, and the raw machine ID never leaves the computer. No opt-out setting: a
+  device-limited provider serves nothing without it, the rest ignore it.
+- **Placeholder servers are notices.** A link to `0.0.0.0`, `::`, `127.0.0.0/8` or `::1`
+  cannot carry traffic; the decoder returns it as `.notice` with the link's name as text,
+  and the sheet shows it as the provider's message — never as a checkable server.
+- **The panel's own verdict wins.** `x-hwid-max-devices-reached` → device-limit error;
+  `x-hwid-not-supported` → device-refused error with the notices; profile headers
+  (`announce`, `profile-title`, `subscription-userinfo`) are ignored.
+
+- [x] Design notes (04-tunnels.md § Device ID and provider notices, 02-ux.md sheet
+      paragraph + three `subscription.*` catalogue rows, 08-windows.md delta). Done
+      2026-12-09.
+- [x] Approval (maintainer). 2026-12-09.
+- [x] Core (Swift): `SubscriptionDeviceID.derive(machineID:host:)`, `DeviceFacts`
+      (IOKit `IOPlatformUUID`, `hw.model`, OS version), the four request headers and
+      `SubscriptionResponse` / `DeviceLimitStatus` in `SubscriptionFetcher`,
+      `SubscriptionEntry.notice` and decode step 6; fixtures `links/device-id.json` (new) and
+      `links/subscription.json` (`notices` everywhere, two new cases); `fixtures/README.md`
+      rows. Done 2026-12-09, 238 core tests green.
+- [x] App (macOS): the caption under Fetch, notice rows in the checklist, the three
+      `subscription.*` errors in `AddLinkSheet`; log warning when no machine ID. Done
+      2026-12-09, app builds.
+- [x] Core (Dart): the twins of the derivation and the notice rule replaying both fixtures;
+      `SubscriptionResponse` in `subscription_fetcher.dart`. Done 2026-12-09.
+- [x] App (Flutter): `WindowsDeviceFacts` (registry reads), notices and errors in
+      `add_link_dialog.dart`, widget tests with an injected fetch returning each `DeviceLimitStatus`. Done
+      2026-12-09, 397 tests green, analyze clean (Flutter 3.44.3).
+- [x] Docs: CHANGELOG § Unreleased, README Tunnels section. Done 2026-12-09.
+- [ ] Live check (maintainer; registers one device on the subscription): the Remnawave
+      subscription returns real servers in the macOS sheet; the device shows up in the
+      provider's device list with the macOS model; a second fetch does not add another.
+      Then the same on `ssh wf-pc`. *(2026-12-09: macOS reported working by the
+      maintainer — the sheet lists the real servers; Windows still owed.)*
+
+**Done when:** the live check passes on both platforms, or the provider is shown to refuse
+non-Happ clients — then the sheet shows the provider's notice instead of six fake tunnels,
+and that is recorded here.
 
 ### 8. XHTTP via bundled Xray-core *(separate approval; gets its own roadmap file)*
 

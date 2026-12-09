@@ -1,0 +1,34 @@
+{
+  "cases" : [
+    {
+      "expected" : "ff40d0d2a35ad658f9c865b7c00a57ef",
+      "host" : "sub.example.net",
+      "machineID" : "00000000-0000-4000-8000-0000000000a1",
+      "name" : "plain"
+    },
+    {
+      "expected" : "ff40d0d2a35ad658f9c865b7c00a57ef",
+      "host" : "sub.example.net",
+      "machineID" : "  00000000-0000-4000-8000-0000000000A1\n",
+      "name" : "uppercase-machine-id-with-whitespace"
+    },
+    {
+      "expected" : "ff40d0d2a35ad658f9c865b7c00a57ef",
+      "host" : "SUB.Example.NET",
+      "machineID" : "00000000-0000-4000-8000-0000000000a1",
+      "name" : "uppercase-host"
+    },
+    {
+      "expected" : "828669b8fd3443186fafcb126bfc48c8",
+      "host" : "other.example.org",
+      "machineID" : "00000000-0000-4000-8000-0000000000a1",
+      "name" : "other-host"
+    },
+    {
+      "expected" : "3acbb5d82fa686dad811980680c62f77",
+      "host" : "sub.example.net",
+      "machineID" : "11111111-2222-4333-8444-555555555555",
+      "name" : "windows-machine-guid"
+    }
+  ]
+}

@@ -6,6 +6,17 @@ All notable changes to Wayfork are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Subscriptions from providers that limit devices (Remnawave and similar panels, whose
+  own apps are Happ and INCY) now fetch: the request carries the standard device headers
+  (`x-hwid`, `x-device-os`, `x-ver-os`, `x-device-model`). The device ID is derived from
+  the machine and the subscription host, so it is stable across reinstalls, different
+  for every provider, and the raw machine ID never leaves the computer. Both platforms.
+- Provider notices dressed up as servers (`0.0.0.0` or loopback "servers" named "device
+  not supported", "expires …") are shown as the provider's message and are never offered
+  as tunnels. A reached device limit or a refused device is a plain error in the sheet.
+
 ## [0.11.1] — 2026-11-16
 
 Windows installer fixes for issue #6. Windows-only pre-release for installation

@@ -20,9 +20,15 @@ private struct SubscriptionFixtures: Codable {
         var reason: String
     }
 
+    struct Notice: Codable, Equatable {
+        var line: Int
+        var text: String
+    }
+
     struct Expected: Codable, Equatable {
         var links: [Link]
         var skipped: [Skipped]
+        var notices: [Notice]
     }
 
     struct RecordedError: Codable, Equatable {
@@ -61,6 +67,10 @@ private struct SubscriptionFixtures: Codable {
                 skipped: entries.compactMap { entry in
                     guard case .skipped(let line, let reason) = entry else { return nil }
                     return SubscriptionFixtures.Skipped(line: line, reason: reason)
+                },
+                notices: entries.compactMap { entry in
+                    guard case .notice(let line, let text) = entry else { return nil }
+                    return SubscriptionFixtures.Notice(line: line, text: text)
                 })
         } catch ProxyLinkError.invalid(let message) {
             error = SubscriptionFixtures.RecordedError(case: "invalid", message: message)
@@ -101,6 +111,95 @@ private struct SubscriptionFixtures: Codable {
     #expect(SubscriptionDecoder.isURL("HTTP://example.net/sub"))
     #expect(!SubscriptionDecoder.isURL("vless://x@example.net:443"))
     #expect(!SubscriptionDecoder.isURL(""))
+}
+
+/// `fixtures/links/device-id.json`: the `x-hwid` every client derives from a machine ID and
+/// a subscription host.
+private struct DeviceIDFixtures: Codable {
+    struct Case: Codable {
+        var name: String
+        var machineID: String
+        var host: String
+        var expected: String
+    }
+
+    var cases: [Case]
+}
+
+@Test func deviceIDFixturesDeriveAsRecorded() throws {
+    let update = ProcessInfo.processInfo.environment["WAYFORK_UPDATE_GOLDEN"] != nil
+    let url = Fixtures.url("links/device-id.json")
+    var fixtures = try JSONCoding.decoder.decode(DeviceIDFixtures.self, from: Data(contentsOf: url))
+    for index in fixtures.cases.indices {
+        let testCase = fixtures.cases[index]
+        let derived = SubscriptionDeviceID.derive(
+            machineID: testCase.machineID, host: testCase.host)
+        if update {
+            fixtures.cases[index].expected = derived
+        } else {
+            #expect(derived == testCase.expected, "\(testCase.name)")
+        }
+    }
+    if update {
+        let data = try JSONCoding.prettyEncoder.encode(fixtures)
+        try (String(decoding: data, as: UTF8.self) + "\n").write(
+            to: url, atomically: true, encoding: .utf8)
+    }
+}
+
+@Test func deviceIDIgnoresCaseAndWhitespaceButNotTheHost() {
+    let plain = SubscriptionDeviceID.derive(machineID: "abc-1", host: "sub.example.net")
+    #expect(plain.count == 32)
+    #expect(plain.allSatisfy { $0.isHexDigit && !$0.isUppercase })
+    #expect(SubscriptionDeviceID.derive(machineID: " ABC-1\n", host: "SUB.example.net") == plain)
+    #expect(SubscriptionDeviceID.derive(machineID: "abc-1", host: "other.example.net") != plain)
+}
+
+@Test func deviceHeadersCarryTheDerivedIDAndSkipWhatIsUnknown() {
+    let facts = DeviceFacts(
+        machineID: "abc-1", os: "macOS", osVersion: "15.5", model: "Mac14,2")
+    #expect(
+        facts.headers(host: "sub.example.net") == [
+            "x-hwid": SubscriptionDeviceID.derive(machineID: "abc-1", host: "sub.example.net"),
+            "x-device-os": "macOS",
+            "x-ver-os": "15.5",
+            "x-device-model": "Mac14,2",
+        ])
+    let unknown = DeviceFacts(machineID: nil, os: "macOS", osVersion: "15.5", model: nil)
+    #expect(
+        unknown.headers(host: "sub.example.net") == ["x-device-os": "macOS", "x-ver-os": "15.5"])
+}
+
+@Test func currentDeviceFactsReadThisMac() {
+    let facts = DeviceFacts.current()
+    #expect(facts.os == "macOS")
+    #expect(facts.machineID?.isEmpty == false)
+    #expect(facts.model?.isEmpty == false)
+    #expect(facts.osVersion.split(separator: ".").count >= 2)
+}
+
+@Test func deviceLimitStatusFromResponseHeaders() {
+    func status(_ headers: [String: String]) -> DeviceLimitStatus {
+        DeviceLimitStatus { name in headers.first { $0.key.lowercased() == name }?.value }
+    }
+    #expect(status([:]) == .none)
+    #expect(status(["x-hwid-active": "true", "x-hwid-limit": "true"]) == .none)
+    #expect(status(["x-hwid-not-supported": "TRUE"]) == .rejected)
+    #expect(
+        status(["X-HWID-Max-Devices-Reached": "true", "x-hwid-not-supported": "true"])
+            == .limitReached)
+    #expect(status(["x-hwid-not-supported": "false"]) == .none)
+}
+
+@Test func placeholderServersAreNotices() {
+    for server in ["0.0.0.0", "127.0.0.1", "127.8.9.10", "::", "[::]", "::1", "[::1]"] {
+        #expect(SubscriptionDecoder.isPlaceholder(server), "\(server)")
+    }
+    for server in [
+        "1.1.1.1", "0.0.0.1", "128.0.0.1", "::2", "example.net", "0.0.0.0.example.net", "127.1",
+    ] {
+        #expect(!SubscriptionDecoder.isPlaceholder(server), "\(server)")
+    }
 }
 
 @Test func subscriptionFetcherRefusesPlainHTTP() async {

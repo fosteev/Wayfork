@@ -11,6 +11,7 @@ import 'package:wayfork/app/ui/pages/tunnel_details.dart';
 import 'package:wayfork/app/ui/tunnel_import.dart';
 import 'package:wayfork/app/ui/widgets/components.dart';
 import 'package:wayfork/core/app/status_text.dart';
+import 'package:wayfork/core/model/settings.dart';
 import 'package:wayfork/core/model/tunnel.dart';
 
 /// Tunnels (docs/design/prototype/windows.html, board 4): rows that expand in
@@ -29,7 +30,20 @@ class TunnelsPage extends StatefulWidget {
 class _TunnelsPageState extends State<TunnelsPage> {
   Future<void> _addLink() async {
     final model = AppScope.of(context);
-    final outcome = await showAddLinkDialog(context, store: model.store);
+    final outcome = await showAddLinkDialog(
+      context,
+      store: model.store,
+      fetch: (url) async {
+        final response = await fetchSubscription(url);
+        if (!response.sentDeviceId) {
+          model.logs.app(
+            LogLevel.warning,
+            'subscription: no machine id, device headers not sent',
+          );
+        }
+        return response;
+      },
+    );
     switch (outcome) {
       case null:
         return;

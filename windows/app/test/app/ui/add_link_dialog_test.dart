@@ -2,6 +2,7 @@ import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wayfork/app/ui/add_link_dialog.dart';
 import 'package:wayfork/core/links/proxy_link_parser.dart';
+import 'package:wayfork/core/links/subscription_fetcher.dart';
 import 'package:wayfork/core/model/store.dart';
 import 'package:wayfork/core/model/tunnel.dart';
 
@@ -11,13 +12,16 @@ const _vless =
     '&fp=firefox&sni=www.example.com&sid=&pbk=public-key#NL';
 const _trojan = 'trojan://fake-password@tls.example.net:443#DE';
 const _body = '$_vless\nhysteria2://x@hy.example.net:443#HY\n$_trojan\n';
+const _notice =
+    'vless://00000000-0000-4000-8000-000000000000@0.0.0.0:1'
+    '?encryption=none&type=tcp&security=none#Device%20not%20supported!';
 
 /// Opens the dialog over an empty page; [opened] receives the future of what
 /// it is closed with.
 Future<void> _open(
   WidgetTester tester, {
   Store? store,
-  required Future<String> Function(Uri url) fetch,
+  required SubscriptionFetch fetch,
   required void Function(Future<AddLinkOutcome?> outcome) opened,
 }) async {
   await tester.pumpWidget(
@@ -44,7 +48,7 @@ void main() {
       tester,
       fetch: (url) async {
         requested.add(url);
-        return _body;
+        return const SubscriptionResponse(body: _body);
       },
       opened: (future) => outcome = future,
     );
@@ -53,6 +57,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(requested, isEmpty, reason: 'nothing is fetched while typing');
     expect(find.text('Fetch'), findsOneWidget);
+    expect(
+      find.text(
+        'Providers that limit devices will count this computer as one.',
+      ),
+      findsOneWidget,
+    );
 
     await tester.tap(find.text('Fetch'));
     await tester.pumpAndSettle();
@@ -89,7 +99,7 @@ void main() {
     await _open(
       tester,
       store: store,
-      fetch: (_) async => _body,
+      fetch: (_) async => const SubscriptionResponse(body: _body),
       opened: (_) {},
     );
     await tester.enterText(find.byType(TextBox), 'https://sub.example.net/x');
@@ -126,6 +136,77 @@ void main() {
       findsOneWidget,
       reason: 'the URL can be retried',
     );
+  });
+
+  Future<void> fetchWith(
+    WidgetTester tester,
+    SubscriptionResponse response,
+  ) async {
+    await _open(tester, fetch: (_) async => response, opened: (_) {});
+    await tester.enterText(find.byType(TextBox), 'https://sub.example.net/x');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Fetch'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('notices head the checklist and are not servers', (tester) async {
+    await fetchWith(
+      tester,
+      const SubscriptionResponse(body: '$_vless\n$_notice\n$_trojan'),
+    );
+    expect(find.text('Device not supported!'), findsOneWidget);
+    expect(
+      find.text('sub.example.net · 2 servers, 1 notice · 2 of 32 free slots'),
+      findsOneWidget,
+    );
+    expect(find.text('Add 2 tunnels'), findsOneWidget);
+    final notice = tester.getTopLeft(find.text('Device not supported!'));
+    final server = tester.getTopLeft(find.text('NL'));
+    expect(notice.dy, lessThan(server.dy));
+  });
+
+  testWidgets('a notice-only body shows the provider message', (tester) async {
+    await fetchWith(tester, const SubscriptionResponse(body: _notice));
+    expect(
+      find.text('The provider sent a message instead of servers:'),
+      findsOneWidget,
+    );
+    expect(find.text('Device not supported!'), findsOneWidget);
+    expect(find.byType(Checkbox), findsNothing);
+    expect(find.text('Fetch'), findsOneWidget, reason: 'it can be retried');
+  });
+
+  testWidgets('a reached device limit is an error', (tester) async {
+    await fetchWith(
+      tester,
+      const SubscriptionResponse(
+        body: '$_vless\n$_trojan',
+        deviceLimit: DeviceLimitStatus.limitReached,
+      ),
+    );
+    expect(
+      find.text(
+        "This subscription's device limit is reached. Remove a device in "
+        "your provider's bot or account page, then fetch again.",
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(Checkbox), findsNothing);
+  });
+
+  testWidgets('a refused device shows the provider notices', (tester) async {
+    await fetchWith(
+      tester,
+      const SubscriptionResponse(
+        body: _notice,
+        deviceLimit: DeviceLimitStatus.rejected,
+      ),
+    );
+    expect(
+      find.text('The provider did not accept this computer as a device.'),
+      findsOneWidget,
+    );
+    expect(find.text('Device not supported!'), findsOneWidget);
   });
 
   testWidgets('replace mode refuses a subscription URL', (tester) async {
