@@ -144,6 +144,10 @@ under `%LOCALAPPDATA%\Wayfork` are kept.
   it (plain link lines or base64 of them), lists every server with a checkbox and every
   line it could not use with the reason, and adds the checked ones. One-shot: the URL is
   not stored, logged or refreshed — it is a bearer token for every server on it.
+  Providers that limit devices (Remnawave-based ones, which name Happ or INCY as their
+  apps) count this computer as one device: Wayfork sends their device headers with an ID
+  derived from the machine and the provider's host. Messages the provider sends instead
+  of servers are shown as text, not as tunnels.
 - **Groups** — *+ Add › New group…* puts several tunnels behind one name. *Fastest*
   measures the members and switches to the quickest; *First live* uses the first member
   that works and moves on when it fails. Rules and the default exit take a group like a

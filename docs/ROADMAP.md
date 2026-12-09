@@ -166,6 +166,16 @@ Written as user scenarios. Technical details belong to Phase 2.
   parser refuses are listed with the reason, not hidden. One-shot import, no auto-refresh
   and no stored URL — refreshing a server list belongs with L4 tunnel health, and a
   subscription URL is a bearer token, so it is never written to disk or to the log.
+- **Device-limited subscriptions** *(added 2026-12-09 at the maintainer's request; approved
+  2026-12-09)*: a provider whose panel limits devices (Remnawave and similar; their own apps
+  are Happ and INCY) answers Wayfork today with a notice dressed up as servers —
+  `0.0.0.0` "servers" named "device not supported" — and the sheet offers them as tunnels.
+  Wayfork sends the device headers those panels expect (a device ID derived from the
+  machine and unique per provider, plus OS, OS version and model), so the fetch returns
+  the real servers and counts this computer as one device. A reached device limit or a
+  refused device is a plain error; notice lines ("device not supported", "expires …") are
+  shown as the provider's message and never offered as tunnels. Still one-shot, no stored
+  URL, and Wayfork does not pose as another client.
 - **VLESS over XHTTP stays out of F13** and keeps its own shape: sing-box has no XHTTP
   transport (1.13.19 rejects `xhttp`/`splithttp`; upstream declined it), so each XHTTP
   tunnel runs its own bundled `xray` process with a local SOCKS5 inbound that sing-box
@@ -780,6 +790,9 @@ and follows kind by kind, on the fixtures this milestone produces.
 - [x] Subscriptions (stage 7): `SubscriptionDecoder` + `SubscriptionFetcher`, the
       *Add from link…* sheet fetching a URL into a checklist, `AppModel.addLinks`
       (2026-09-12; the live check is in the plan file).
+- [ ] Device-limited subscriptions (stage 7b): device headers, `SubscriptionDeviceID`,
+      `DeviceLimitStatus`, provider notices in the decoder and the sheet. Design approved
+      2026-12-09; steps in the plan file.
 - [ ] Manual check: one tunnel per kind the maintainer has a server for carries traffic
       through a domain rule; WireGuard as the default tunnel resolves DNS through the
       endpoint with no leak.

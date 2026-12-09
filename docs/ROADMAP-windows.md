@@ -560,6 +560,10 @@ step, so it can follow kind by kind rather than wait for all of macOS.
 - [x] Subscriptions (stage 7): `subscription_decoder.dart` replaying the shared fixture,
       the fetch → checklist flow in `add_link_dialog.dart`, `AppModel.addLinks`
       (2026-09-12; PC run folded into the one below).
+- [ ] Device-limited subscriptions (stage 7b): the Dart twins of `SubscriptionDeviceID`
+      and the notice rule on the shared fixtures, `WindowsDeviceFacts` (registry reads),
+      the notices and `subscription.*` errors in `add_link_dialog.dart`. Design in
+      design/08-windows.md, approved 2026-12-09.
 - [ ] PC run (`ssh wf-pc`): a tunnel of each kind imported from the same links as on macOS
       carries traffic, and an MSI upgrade over a store written by the older build still
       loads (new → old is knowingly forward-only, old → new must work).

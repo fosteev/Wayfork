@@ -3,18 +3,36 @@ import 'dart:ffi';
 import 'package:ffi/ffi.dart';
 import 'package:win32/win32.dart';
 
-/// The few `HKEY_CURRENT_USER` reads and writes the app layer needs. The core
-/// has its own reader for the Tcpip keys (`core/support/windows_adapters.dart`);
+/// The few `HKEY_CURRENT_USER` reads and writes the app layer needs, plus the
+/// `HKEY_LOCAL_MACHINE` reads of the subscription device headers. The core has
+/// its own reader for the Tcpip keys (`core/support/windows_adapters.dart`);
 /// this one writes, which the core never does.
 abstract final class WindowsRegistry {
   /// A `REG_SZ` value, or null when the key or the value is missing.
-  static String? readString(String subKey, String value) {
+  static String? readString(String subKey, String value) =>
+      _readString(HKEY_CURRENT_USER, subKey, value);
+
+  /// A `REG_DWORD` value, or null when the key or the value is missing.
+  static int? readDword(String subKey, String value) =>
+      _readDword(HKEY_CURRENT_USER, subKey, value);
+
+  /// A `REG_SZ` value under `HKEY_LOCAL_MACHINE`, or null when it is missing.
+  /// The app is a 64-bit process, so this reads the 64-bit view.
+  static String? readMachineString(String subKey, String value) =>
+      _readString(HKEY_LOCAL_MACHINE, subKey, value);
+
+  /// A `REG_DWORD` value under `HKEY_LOCAL_MACHINE`, or null when it is
+  /// missing.
+  static int? readMachineDword(String subKey, String value) =>
+      _readDword(HKEY_LOCAL_MACHINE, subKey, value);
+
+  static String? _readString(HKEY hive, String subKey, String value) {
     final keyName = subKey.toPcwstr();
     final valueName = value.toPcwstr();
     final size = calloc<Uint32>();
     try {
       var result = RegGetValue(
-        HKEY_CURRENT_USER,
+        hive,
         keyName,
         valueName,
         RRF_RT_REG_SZ,
@@ -26,7 +44,7 @@ abstract final class WindowsRegistry {
       final data = calloc<Uint8>(size.value + 2);
       try {
         result = RegGetValue(
-          HKEY_CURRENT_USER,
+          hive,
           keyName,
           valueName,
           RRF_RT_REG_SZ,
@@ -46,8 +64,7 @@ abstract final class WindowsRegistry {
     }
   }
 
-  /// A `REG_DWORD` value, or null when the key or the value is missing.
-  static int? readDword(String subKey, String value) {
+  static int? _readDword(HKEY hive, String subKey, String value) {
     final keyName = subKey.toPcwstr();
     final valueName = value.toPcwstr();
     final data = calloc<Uint32>();
@@ -55,7 +72,7 @@ abstract final class WindowsRegistry {
     try {
       size.value = sizeOf<Uint32>();
       final result = RegGetValue(
-        HKEY_CURRENT_USER,
+        hive,
         keyName,
         valueName,
         RRF_RT_REG_DWORD,

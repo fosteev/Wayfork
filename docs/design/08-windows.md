@@ -1210,6 +1210,17 @@ clients are held to. Only the deltas are listed here.
   Fetch → checklist state (a `ListView` of `Checkbox` rows, skipped lines as disabled rows
   with the reason) and returns `List<ProxyLink>`; `AppModel.addLinks` writes them in one
   store save. The URL never reaches `secrets.dat`, the log or the diagnostics bundle.
+- **Device-limited subscriptions (stage 7b).** The headers and the derivation are in
+  [04-tunnels.md](04-tunnels.md) § Device ID; only the platform reads differ, all in the
+  Flutter app: `core/links/subscription_device_id.dart` holds the pure `DeviceFacts` and
+  the derivation, `app/services/windows_device_facts.dart` fills them through the existing
+  `WindowsRegistry` (new `HKEY_LOCAL_MACHINE` reads; the app is 64-bit, so it sees the
+  64-bit view): `MachineGuid`, `SystemProductName`, and `x-ver-os` from the
+  `CurrentVersion` key's major/minor/build numbers — what `RtlGetVersion` reports, without
+  an FFI binding — falling back to the numbers in `Platform.operatingSystemVersion`. The
+  dialog's default fetch is `fetchSubscription`; the Tunnels page wraps it to log the
+  no-machine-ID warning. No new pub dependency: SHA-256 comes
+  from `package:crypto`, already a direct dependency (3.0.7). The service is not involved.
 
 
 ## The F14–F18 wave (WM10–WM15)

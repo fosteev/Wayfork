@@ -35,6 +35,14 @@ struct AddLinkSheet: View {
     @State private var error: String?
     @State private var subscription: Subscription?
     @State private var fetchTask: Task<Void, Never>?
+    /// A fetch that brought no servers: the reason and the provider's own notices. Unlike
+    /// `error` it leaves Fetch enabled, so the user can retry after freeing a device slot.
+    @State private var fetchFailure: FetchFailure?
+
+    private struct FetchFailure {
+        var message: String
+        var notices: [String] = []
+    }
 
     private var isSubscriptionURL: Bool { mode == .add && SubscriptionDecoder.isURL(uri) }
 
@@ -55,6 +63,10 @@ struct AddLinkSheet: View {
                 .onSubmit(submit)
                 .disabled(subscription != nil)
             if let parsed { preview(parsed) }
+            if isSubscriptionURL && subscription == nil && error == nil {
+                Text("Providers that limit devices will count this computer as one.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            }
             switch subscription {
             case .fetching(let host):
                 HStack(spacing: 8) {
@@ -68,6 +80,12 @@ struct AddLinkSheet: View {
             }
             if let error {
                 Text(error).font(.system(size: 11)).foregroundStyle(.red)
+            }
+            if let fetchFailure {
+                Text(fetchFailure.message).font(.system(size: 11)).foregroundStyle(.red)
+                if !fetchFailure.notices.isEmpty {
+                    noticesBlock(fetchFailure.notices)
+                }
             }
             HStack {
                 if case .loaded(_, _, let checked) = subscription {
@@ -126,7 +144,7 @@ struct AddLinkSheet: View {
     private func checklist(_ entries: [SubscriptionEntry], checked: Set<Int>) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in
+                ForEach(noticesFirst(entries), id: \.offset) { index, entry in
                     switch entry {
                     case .link(let link, _, _):
                         let duplicate = model.store.tunnels.contains { $0.kind == link.tunnelKind }
@@ -156,6 +174,12 @@ struct AddLinkSheet: View {
                         }
                         .foregroundStyle(.tertiary)
                         .padding(.leading, 20)
+                    case .notice(_, let text):
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Image(systemName: "info.circle")
+                            Text(text).textSelection(.enabled)
+                        }
+                        .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -164,6 +188,32 @@ struct AddLinkSheet: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxHeight: 280)
+        .background(GroupBackground())
+    }
+
+    /// Notices head the checklist, the rest keeps the body's order; offsets stay the
+    /// entries' own, so `checked` keeps addressing the right rows.
+    private func noticesFirst(_ entries: [SubscriptionEntry]) -> [(
+        offset: Int, element: SubscriptionEntry
+    )] {
+        let all = Array(entries.enumerated())
+        let isNotice: ((offset: Int, element: SubscriptionEntry)) -> Bool = {
+            if case .notice = $0.element { true } else { false }
+        }
+        return all.filter(isNotice) + all.filter { !isNotice($0) }
+    }
+
+    /// The provider's messages, verbatim, when a fetch brought no servers.
+    private func noticesBlock(_ notices: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(notices.enumerated()), id: \.offset) { _, text in
+                Text(text).textSelection(.enabled)
+            }
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
+        .padding(EdgeInsets(top: 8, leading: 10, bottom: 8, trailing: 10))
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(GroupBackground())
     }
 
@@ -181,11 +231,30 @@ struct AddLinkSheet: View {
             return
         }
         subscription = .fetching(host: host)
+        fetchFailure = nil
         fetchTask = Task {
             do {
-                let body = try await SubscriptionFetcher.fetch(url)
-                let entries = try SubscriptionDecoder.decode(body)
+                let response = try await SubscriptionFetcher.fetch(url)
                 guard !Task.isCancelled else { return }
+                if !response.sentDeviceID {
+                    model.logs.app(.warning, "subscription: no machine id, device headers not sent")
+                }
+                if let failure = deviceFailure(response) {
+                    subscription = nil
+                    fetchFailure = failure
+                    return
+                }
+                let entries = try SubscriptionDecoder.decode(response.body)
+                let notices = noticeTexts(entries)
+                if !notices.isEmpty,
+                    !entries.contains(where: { if case .link = $0 { true } else { false } })
+                {
+                    subscription = nil
+                    fetchFailure = FetchFailure(
+                        message: "The provider sent a message instead of servers:", notices: notices
+                    )
+                    return
+                }
                 // Servers already in the store start unchecked; everything else is wanted.
                 var checked: Set<Int> = []
                 for (index, entry) in entries.enumerated() {
@@ -200,8 +269,33 @@ struct AddLinkSheet: View {
             } catch {
                 guard !Task.isCancelled else { return }
                 subscription = nil
-                self.error = "Cannot load the subscription: \(reason(error))"
+                fetchFailure = FetchFailure(
+                    message: "Cannot load the subscription: \(reason(error))")
             }
+        }
+    }
+
+    /// The panel's verdict on this computer (docs/design/02-ux.md, `subscription.*`).
+    private func deviceFailure(_ response: SubscriptionResponse) -> FetchFailure? {
+        switch response.deviceLimit {
+        case .none:
+            return nil
+        case .limitReached:
+            return FetchFailure(
+                message: "This subscription's device limit is reached. Remove a device in "
+                    + "your provider's bot or account page, then fetch again.")
+        case .rejected:
+            let entries = (try? SubscriptionDecoder.decode(response.body)) ?? []
+            return FetchFailure(
+                message: "The provider did not accept this computer as a device.",
+                notices: noticeTexts(entries))
+        }
+    }
+
+    private func noticeTexts(_ entries: [SubscriptionEntry]) -> [String] {
+        entries.compactMap { entry in
+            guard case .notice(_, let text) = entry else { return nil }
+            return text
         }
     }
 
@@ -222,9 +316,11 @@ struct AddLinkSheet: View {
 
     private func summary(_ entries: [SubscriptionEntry]) -> String {
         let links = entries.filter { if case .link = $0 { true } else { false } }.count
-        let skipped = entries.count - links
+        let notices = noticeTexts(entries).count
+        let skipped = entries.count - links - notices
         var result = StatusText.count(links, "server")
         if skipped > 0 { result += ", \(skipped) skipped" }
+        if notices > 0 { result += ", \(StatusText.count(notices, "notice"))" }
         return result
     }
 
@@ -306,6 +402,7 @@ struct AddLinkSheet: View {
         let trimmed = uri.trimmingCharacters(in: .whitespacesAndNewlines)
         fetchTask?.cancel()
         subscription = nil
+        fetchFailure = nil
         guard !trimmed.isEmpty else {
             parsed = nil
             error = nil

@@ -1,10 +1,12 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:wayfork/core/links/proxy_link_parser.dart';
 
 /// One line of a subscription body after decoding: a link the parser
-/// accepted, or a line it did not, with the reason shown next to it. Line
-/// numbers are 1-based and count lines of the decoded text.
+/// accepted, a line it did not, with the reason shown next to it, or a
+/// provider notice — a link to a placeholder address whose name is a message
+/// to the user. Line numbers are 1-based and count lines of the decoded text.
 sealed class SubscriptionEntry {
   const SubscriptionEntry({required this.line});
 
@@ -22,6 +24,12 @@ final class SubscriptionSkipped extends SubscriptionEntry {
   const SubscriptionSkipped({required super.line, required this.reason});
 
   final String reason;
+}
+
+final class SubscriptionNotice extends SubscriptionEntry {
+  const SubscriptionNotice({required super.line, required this.text});
+
+  final String text;
 }
 
 /// Dart twin of Swift's `SubscriptionDecoder` (docs/design/04-tunnels.md,
@@ -78,18 +86,62 @@ abstract final class SubscriptionDecoder {
         continue;
       }
       try {
+        final link = ProxyLinkParser.parse(line);
         entries.add(
-          SubscriptionLink(
-            ProxyLinkParser.parse(line),
-            line: number,
-            uri: line,
-          ),
+          isPlaceholder(link.server)
+              ? SubscriptionNotice(line: number, text: _noticeText(line, link))
+              : SubscriptionLink(link, line: number, uri: line),
         );
       } on ProxyLinkException catch (error) {
         entries.add(SubscriptionSkipped(line: number, reason: error.message));
       }
     }
     return entries;
+  }
+
+  static const noticeWithoutText = '(notice without text)';
+
+  /// Panels write messages to the user as servers no tunnel can reach: the
+  /// unspecified address or loopback. Such a line is a notice, never a server.
+  static bool isPlaceholder(String server) {
+    var host = server;
+    if (host.startsWith('[') && host.endsWith(']')) {
+      host = host.substring(1, host.length - 1);
+    }
+    // tryParse alone accepts forms such as `127.1`; only dotted quads and
+    // colon-hex count, as in the Swift twin's inet_pton.
+    final isV4 = RegExp(r'^\d{1,3}(\.\d{1,3}){3}$').hasMatch(host);
+    final address = (isV4 || host.contains(':'))
+        ? InternetAddress.tryParse(host)
+        : null;
+    if (address == null) return false;
+    final bytes = address.rawAddress;
+    if (bytes.every((byte) => byte == 0)) return true;
+    if (address.type == InternetAddressType.IPv4) return bytes[0] == 127;
+    return bytes.take(15).every((byte) => byte == 0) && bytes[15] == 1;
+  }
+
+  /// The whole message: the URI fragment, not `linkName`, which the parsers
+  /// cut to a tunnel name's length and fill with the server when empty. VMess
+  /// keeps its message in the JSON `ps`, which only `linkName` carries.
+  static String _noticeText(String line, ProxyLink link) {
+    var text = '';
+    if (link is ProxyLinkVMess) {
+      text = link.linkName == link.server ? '' : link.linkName;
+    } else {
+      final hash = line.indexOf('#');
+      if (hash != -1) {
+        final fragment = line.substring(hash + 1);
+        try {
+          text = Uri.decodeComponent(fragment).trim();
+        } on ArgumentError {
+          text = fragment.trim();
+        } on FormatException {
+          text = fragment.trim();
+        }
+      }
+    }
+    return text.isEmpty ? noticeWithoutText : text;
   }
 
   /// Whether a subscription-looking URL was pasted where a link was expected.

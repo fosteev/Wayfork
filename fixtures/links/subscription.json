@@ -12,6 +12,9 @@
             "server" : "nl.example.net"
           }
         ],
+        "notices" : [
+
+        ],
         "skipped" : [
 
         ]
@@ -51,6 +54,9 @@
             "server" : "vmess.example.net"
           }
         ],
+        "notices" : [
+
+        ],
         "skipped" : [
           {
             "line" : 3,
@@ -82,6 +88,9 @@
             "port" : 443,
             "server" : "tls.example.net"
           }
+        ],
+        "notices" : [
+
         ],
         "skipped" : [
 
@@ -121,6 +130,9 @@
             "port" : 443,
             "server" : "vmess.example.net"
           }
+        ],
+        "notices" : [
+
         ],
         "skipped" : [
           {
@@ -168,6 +180,9 @@
             "server" : "vmess.example.net"
           }
         ],
+        "notices" : [
+
+        ],
         "skipped" : [
           {
             "line" : 3,
@@ -199,6 +214,9 @@
             "port" : 8388,
             "server" : "aead.example.net"
           }
+        ],
+        "notices" : [
+
         ],
         "skipped" : [
           {
@@ -240,6 +258,83 @@
         "message" : "not a list of links"
       },
       "name" : "base64-without-links"
+    },
+    {
+      "body" : "dmxlc3M6Ly8wMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDBAMC4wLjAuMDoxP2VuY3J5cHRpb249bm9uZSZ0eXBlPXRjcCZzZWN1cml0eT1ub25lI0RldmljZSUyMG5vdCUyMHN1cHBvcnRlZCUyMQp2bGVzczovLzAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMEAwLjAuMC4wOjE/ZW5jcnlwdGlvbj1ub25lJnR5cGU9dGNwJnNlY3VyaXR5PW5vbmUjVGhlJTIwY2xpZW50JTIwc2VudCUyMG5vJTIwZGV2aWNlJTIwSUQlMjAlMjhIV0lEJTI5Lgp2bGVzczovLzAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMEAwLjAuMC4wOjE/ZW5jcnlwdGlvbj1ub25lJnR5cGU9dGNwJnNlY3VyaXR5PW5vbmUjVXBkYXRlJTIweW91ciUyMGFwcCUyMGFuZCUyMHJlZnJlc2glMkMKdmxlc3M6Ly8wMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDBAMC4wLjAuMDoxP2VuY3J5cHRpb249bm9uZSZ0eXBlPXRjcCZzZWN1cml0eT1ub25lI29yJTIwaW5zdGFsbCUyMGElMjBzdXBwb3J0ZWQlMjBjbGllbnQlMjBhbmQlMjBhZGQlMjB0aGUlMjBzdWJzY3JpcHRpb24lMjBhZ2Fpbi4Kdmxlc3M6Ly8wMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDBAMC4wLjAuMDoxP2VuY3J5cHRpb249bm9uZSZ0eXBlPXRjcCZzZWN1cml0eT1ub25lI0JvdCUzQSUyMGh0dHBzJTNBLy9ib3QuZXhhbXBsZS5uZXQKdmxlc3M6Ly8wMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDBAMC4wLjAuMDoxP2VuY3J5cHRpb249bm9uZSZ0eXBlPXRjcCZzZWN1cml0eT1ub25lI1N1cHBvcnQlM0ElMjBodHRwcyUzQS8vc3VwcG9ydC5leGFtcGxlLm5ldA==",
+      "expected" : {
+        "links" : [
+
+        ],
+        "notices" : [
+          {
+            "line" : 1,
+            "text" : "Device not supported!"
+          },
+          {
+            "line" : 2,
+            "text" : "The client sent no device ID (HWID)."
+          },
+          {
+            "line" : 3,
+            "text" : "Update your app and refresh,"
+          },
+          {
+            "line" : 4,
+            "text" : "or install a supported client and add the subscription again."
+          },
+          {
+            "line" : 5,
+            "text" : "Bot: https://bot.example.net"
+          },
+          {
+            "line" : 6,
+            "text" : "Support: https://support.example.net"
+          }
+        ],
+        "skipped" : [
+
+        ]
+      },
+      "name" : "notice-only-base64"
+    },
+    {
+      "body" : "vless://00000000-0000-4000-8000-000000000000@0.0.0.0:1?encryption=none&type=tcp&security=none#Expires%202027-01-01\ntrojan://fake-password@127.0.0.1:443#Traffic%20left%3A%2010%20GB\nvless://00000000-0000-4000-8000-000000000000@[::]:1?encryption=none&type=tcp&security=none\nvless://00000000-0000-4000-8000-000000000041@nl.example.net:443?type=tcp&security=reality&encryption=none&flow=xtls-rprx-vision&fp=firefox&sni=www.example.com&sid=&pbk=public-key#NL\ntrojan://fake-password@tls.example.net:443#DE",
+      "expected" : {
+        "links" : [
+          {
+            "kind" : "vless",
+            "line" : 4,
+            "name" : "NL",
+            "port" : 443,
+            "server" : "nl.example.net"
+          },
+          {
+            "kind" : "trojan",
+            "line" : 5,
+            "name" : "DE",
+            "port" : 443,
+            "server" : "tls.example.net"
+          }
+        ],
+        "notices" : [
+          {
+            "line" : 1,
+            "text" : "Expires 2027-01-01"
+          },
+          {
+            "line" : 2,
+            "text" : "Traffic left: 10 GB"
+          },
+          {
+            "line" : 3,
+            "text" : "(notice without text)"
+          }
+        ],
+        "skipped" : [
+
+        ]
+      },
+      "name" : "notices-and-servers"
     }
   ]
 }

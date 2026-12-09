@@ -1,11 +1,13 @@
 import Foundation
 
-/// One line of a subscription body after decoding: a link the parser accepted, or a line it
-/// did not, with the reason the sheet shows next to it. Line numbers are 1-based and count
-/// lines of the decoded text.
+/// One line of a subscription body after decoding: a link the parser accepted, a line it
+/// did not, with the reason the sheet shows next to it, or a provider notice — a link to a
+/// placeholder address whose name is a message to the user. Line numbers are 1-based and
+/// count lines of the decoded text.
 public enum SubscriptionEntry: Sendable, Equatable {
     case link(ProxyLink, line: Int, uri: String)
     case skipped(line: Int, reason: String)
+    case notice(line: Int, text: String)
 }
 
 /// Turns a fetched subscription body into links (docs/design/04-tunnels.md,
@@ -44,7 +46,12 @@ public enum SubscriptionDecoder {
                 continue
             }
             do {
-                entries.append(.link(try ProxyLinkParser.parse(line), line: number, uri: line))
+                let link = try ProxyLinkParser.parse(line)
+                if isPlaceholder(link.server) {
+                    entries.append(.notice(line: number, text: noticeText(line, link: link)))
+                } else {
+                    entries.append(.link(link, line: number, uri: line))
+                }
             } catch ProxyLinkError.invalid(let reason) {
                 entries.append(.skipped(line: number, reason: reason))
             } catch ProxyLinkError.unsupported(let reason) {
@@ -52,6 +59,42 @@ public enum SubscriptionDecoder {
             }
         }
         return entries
+    }
+
+    static let noticeWithoutText = "(notice without text)"
+
+    /// The whole message: the URI fragment, not `link.name`, which the parsers cut to a
+    /// tunnel name's length and fill with the server when empty. VMess keeps its message in
+    /// the JSON `ps`, which only `link.name` carries.
+    static func noticeText(_ line: String, link: ProxyLink) -> String {
+        var text = ""
+        if case .vmess = link {
+            text = link.name == link.server ? "" : link.name
+        } else if let hash = line.firstIndex(of: "#") {
+            let fragment = line[line.index(after: hash)...]
+            text = (fragment.removingPercentEncoding ?? String(fragment))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return text.isEmpty ? noticeWithoutText : text
+    }
+
+    /// Panels write messages to the user as servers no tunnel can reach: the unspecified
+    /// address or loopback. Such a line is a notice, never a server.
+    static func isPlaceholder(_ server: String) -> Bool {
+        var host = server
+        if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
+        var v4 = in_addr()
+        if inet_pton(AF_INET, host, &v4) == 1 {
+            let bytes = withUnsafeBytes(of: v4.s_addr) { Array($0) }
+            return bytes.allSatisfy { $0 == 0 } || bytes[0] == 127
+        }
+        var v6 = in6_addr()
+        if inet_pton(AF_INET6, host, &v6) == 1 {
+            let bytes = withUnsafeBytes(of: v6) { Array($0) }
+            let loopback = bytes.dropLast().allSatisfy { $0 == 0 } && bytes[15] == 1
+            return bytes.allSatisfy { $0 == 0 } || loopback
+        }
+        return false
     }
 
     /// Whether a subscription-looking URL was pasted where a link was expected.

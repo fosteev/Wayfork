@@ -509,13 +509,15 @@ tunnels, indistinguishable from N pasted links.
 ### Fetch (app)
 
 `SubscriptionFetcher.fetch(_ url: URL) async throws -> String` in WayforkCore (URLSession;
-Dart: `dart:io` `HttpClient`). Policy, in the order it is applied:
+Dart: `dart:io` `HttpClient`); from stage 7b it returns `SubscriptionResponse` (below).
+Policy, in the order it is applied:
 
 | Rule | Why |
 |------|-----|
 | Scheme must be `https` (`http://` → `unsupported("subscriptions must use https")`) | the body carries the password / UUID of every server on it |
 | Redirects followed, final URL must still be `https` | converters commonly 302 to a CDN |
 | `User-Agent: Wayfork/<version>`, `Accept: text/plain, */*;q=0.1` | subscription converters key the *format* on the UA — Clash UAs get YAML, the rest get raw links; a neutral UA gets the links |
+| Device headers `x-hwid`, `x-device-os`, `x-ver-os`, `x-device-model` (stage 7b, below) | panels with a per-device limit answer a request without `x-hwid` with a notice instead of servers |
 | 15 s timeout, body ≤ 1 MiB (`invalid("subscription is larger than 1 MiB")`) | a list of links is a few KB; anything bigger is not one |
 | Non-2xx → `invalid("server answered <status>")` | shown verbatim in the sheet |
 | Body decoded as UTF-8; invalid UTF-8 → `invalid("subscription is not text")` | |
@@ -524,10 +526,89 @@ The URL is a bearer token: it is not logged (`logs.app` gets the host only), not
 and not part of any diagnostics bundle. The fetch runs in the app process — the
 daemon/service never sees it.
 
+### Device ID and provider notices (stage 7b, 2026-12-09)
+
+Trigger: a real subscription on a Remnawave panel with the HWID device limit on. Without
+an `x-hwid` header it answers `200` with a base64 body of six `vless://…@0.0.0.0:1` lines
+whose names spell out "device not supported, the client sent no device ID, use Happ or
+INCY", plus the response headers `x-hwid-active: true` and `x-hwid-not-supported: true`.
+Every User-Agent tried (Wayfork, v2rayNG, v2rayN, sing-box, Streisand, Happ) got the same
+notice; the Happ UA only switched the format to an Xray JSON array. The gate is the
+header, not the client name. Stage 7 would have offered the six lines as six tunnels.
+
+**Request headers.** The set Happ introduced and Remnawave documents as its standard
+(docs.rw › Features › HWID device limit; INCY sends the same). Only `x-hwid` is required;
+the other three name the device in the user's device list on the provider's bot or site,
+which is how the user tells devices apart when removing one.
+
+| Header | macOS | Windows |
+|--------|-------|---------|
+| `x-hwid` | the device ID below | the device ID below |
+| `x-device-os` | `macOS` | `Windows` |
+| `x-ver-os` | `ProcessInfo.operatingSystemVersion` as `major.minor[.patch]`, e.g. `15.5` | `major.minor.build` from `CurrentMajorVersionNumber`, `CurrentMinorVersionNumber`, `CurrentBuildNumber` under `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion`, e.g. `10.0.26100` |
+| `x-device-model` | `sysctlbyname("hw.model")`, e.g. `Mac14,2` | `SystemProductName` under `HKLM\HARDWARE\DESCRIPTION\System\BIOS`; header omitted when absent |
+
+The headers go on every subscription fetch, to every host: a panel without a device limit
+ignores them. `User-Agent` stays `Wayfork/<version>` — Wayfork does not pose as Happ. No
+setting turns the headers off: the ID is per provider (below), and a device-limited
+provider serves nothing without it.
+
+**Device ID.** `SubscriptionDeviceID.derive(machineID:host:) -> String`, pure, in
+WayforkCore (Dart twin `core/links/subscription_device_id.dart`):
+
+```
+hex( SHA-256( "wayfork-hwid-v1" 0x00 machineID 0x00 host ) ).prefix(32)
+```
+
+- `machineID`: macOS `IOPlatformUUID` (IOKit, `IOPlatformExpertDevice`, readable without
+  privilege); Windows `MachineGuid` under `HKLM\SOFTWARE\Microsoft\Cryptography` (read by
+  the 64-bit app, so the 64-bit view; readable by a standard user). Trimmed and lowercased before hashing. Both
+  survive an app reinstall, so reinstalling Wayfork does not take another device slot.
+- `host`: the lowercased host of the URL the user pasted, before redirects. Two providers
+  get two unrelated IDs and cannot match their device lists; the raw machine ID never
+  leaves the computer.
+- 32 lowercase hex characters (128 bits). *(verify: the panel accepts it; fallback: the
+  same 128 bits formatted as a UUID, `8-4-4-4-12`.)*
+- Nothing is stored: the ID is recomputed on every fetch. If the machine ID cannot be read,
+  the fetch goes out without `x-hwid` (warning `subscription: no machine id, device headers
+  not sent` in `logs.app`), and a device-limited panel answers with its notice, handled
+  below.
+- Not a secret — the provider holds it by design — but a stable per-machine identifier, so
+  it is not logged and not part of diagnostics either.
+
+What the user sees: the first fetch registers this computer as one device on the
+subscription; fetching again from the same computer reuses it; a provider that moves its
+subscription to another host sees a new device. Removing a device happens on the
+provider's side, never in Wayfork.
+
+**Response status.** `SubscriptionFetcher.fetch` returns `SubscriptionResponse(body:
+String, deviceLimit: DeviceLimitStatus)` instead of a bare string. The status is read from
+the headers after the status-code check (a non-2xx is still `server answered <status>`)
+and before decoding; values compare case-insensitively to `true`:
+
+| Response header | `DeviceLimitStatus` | Sheet |
+|-----------------|---------------------|-------|
+| `x-hwid-max-devices-reached: true` | `.limitReached` | `subscription.deviceLimit`, whatever the body holds |
+| `x-hwid-not-supported: true` | `.rejected` | `subscription.deviceRejected` with the body's notices |
+| neither | `.none` | the body decides (Decode, below) |
+
+`x-hwid-active` and `x-hwid-limit` (a v2RayTun compatibility copy) add nothing the sheet
+needs. `announce`, `profile-title`, `subscription-userinfo`, `profile-update-interval` and
+the other profile headers are ignored: a one-shot import has nowhere to show them, and the
+`announce` text is written for the provider's own apps.
+
+**Provider notices in the body.** Panels write messages to the user as fake servers: an
+unroutable address, the message in the name. The Remnawave device notice is one shape;
+expiry and traffic-limit notices are others, and some panels put one or two notice lines
+("Expires 2027-01-01") above the real servers. A tunnel to such an address can never carry
+traffic, so offering it is always wrong: decode step 5 turns these lines into notices
+(below), and the sheet shows them as text.
+
 ### Decode (pure, fixture-tested)
 
 `SubscriptionDecoder.decode(_ body: String) throws -> [SubscriptionEntry]`,
-`SubscriptionEntry = .link(ProxyLink, line: Int, uri: String) | .skipped(line: Int, reason: String)`:
+`SubscriptionEntry = .link(ProxyLink, line: Int, uri: String) | .skipped(line: Int, reason: String)
+| .notice(line: Int, text: String)` (`.notice` from stage 7b):
 
 1. Normalise line endings, trim the body. Empty → `invalid("subscription is empty")`.
 2. **Plain form**: split into lines; if at least one trimmed line starts with a supported
@@ -543,6 +624,14 @@ daemon/service never sees it.
    not know is `.skipped(reason: "unsupported scheme <scheme>://")`; a line the parser
    refuses is `.skipped` with the parser's reason. Line numbers are 1-based, counted in
    the decoded text.
+6. *(Stage 7b)* A line the parser accepts whose server is a placeholder — `0.0.0.0`, `::`,
+   an address in `127.0.0.0/8`, or `::1` — becomes `.notice(text:)` instead of `.link`.
+   The text is the whole percent-decoded URI fragment (VMess: the JSON `ps`), not the
+   link's name, which is cut to a tunnel name's length and falls back to the server; an
+   empty fragment gives the text `(notice without text)`. The text is
+   shown verbatim: it is the provider's wording, in the provider's language. A body whose
+   only entries are notices is not an error for the decoder — the sheet tells that case
+   apart (`subscription.noticeOnly` in [02-ux.md](02-ux.md)).
 
 Duplicates within one body are kept (the checklist shows them; the user decides).
 Unknown-scheme lines are the normal case in the wild — `hysteria2://`, `tuic://`,
@@ -566,6 +655,16 @@ use the same placeholder servers and reserved UUIDs as `links/*.json`. Cases: `p
 (the PaperVPN shape), `plain-mixed` (four kinds plus `hysteria2://` and a broken `ss://`),
 `base64-standard` (with line breaks inside the base64), `base64-urlsafe-unpadded`,
 `comments-and-blank-lines`, `empty`, `clash-yaml`, `html`.
+
+Stage 7b adds `notices: [{line, text}]` to every `expected` (empty in the existing cases)
+and two cases: `notice-only-base64` (the Remnawave device-notice shape — six
+`vless://…@0.0.0.0:1` lines, generic English text, no provider names) and
+`notices-and-servers` (a `0.0.0.0` "expires" line, a `127.0.0.1` line, then two real
+servers). A new `fixtures/links/device-id.json` pins the derivation for both platforms:
+`cases[]` of `{name, machineID, host, expected}`, covering a plain pair, an uppercase
+machine ID with surrounding whitespace (same result as the plain one), an uppercase host
+(same result), and a second host (a different result). Machine IDs there are made-up
+values in the right shape, never a real computer's.
 
 ## What the pinned sing-box accepts (1.13.19, checked 2026-09-07)
 

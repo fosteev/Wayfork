@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:wayfork/app/services/windows_device_facts.dart';
 import 'package:wayfork/app/ui/widgets/components.dart';
 import 'package:wayfork/core/app/status_text.dart';
 import 'package:wayfork/core/links/proxy_link_parser.dart';
@@ -35,12 +36,12 @@ final class AddLinkSubscription extends AddLinkOutcome {
 /// takes a subscription URL, fetched on request into a checklist. Returns the
 /// outcome, or null when it was cancelled; storing it is the caller's job.
 /// `store` is what the checklist compares against and what bounds it; `fetch`
-/// is replaceable for tests.
+/// is replaceable for tests and defaults to [fetchSubscription].
 Future<AddLinkOutcome?> showAddLinkDialog(
   BuildContext context, {
   bool replacing = false,
   Store? store,
-  Future<String> Function(Uri url)? fetch,
+  SubscriptionFetch? fetch,
 }) => showDialog<AddLinkOutcome>(
   context: context,
   builder: (context) =>
@@ -54,6 +55,13 @@ Future<ProxyLink?> showReplaceLinkDialog(BuildContext context) async =>
       _ => null,
     };
 
+typedef SubscriptionFetch = Future<SubscriptionResponse> Function(Uri url);
+
+/// The real fetch: this PC's device headers on the request
+/// (docs/design/04-tunnels.md, "Device ID and provider notices").
+Future<SubscriptionResponse> fetchSubscription(Uri url) =>
+    SubscriptionFetcher.fetch(url, device: WindowsDeviceFacts.read());
+
 const _schemes = ['vless://', 'ss://', 'trojan://', 'vmess://', 'https://'];
 
 class AddLinkDialog extends StatefulWidget {
@@ -66,7 +74,7 @@ class AddLinkDialog extends StatefulWidget {
 
   final bool replacing;
   final Store? store;
-  final Future<String> Function(Uri url)? fetch;
+  final SubscriptionFetch? fetch;
 
   @override
   State<AddLinkDialog> createState() => _AddLinkDialogState();
@@ -83,6 +91,16 @@ final class _Fetching extends _Subscription {
   const _Fetching(super.host);
 }
 
+/// A fetch that brought no servers: the reason and the provider's own
+/// notices. Unlike `_error` it leaves Fetch enabled, so the user can retry
+/// after freeing a device slot.
+final class _FetchFailure {
+  const _FetchFailure(this.message, [this.notices = const []]);
+
+  final String message;
+  final List<String> notices;
+}
+
 final class _Loaded extends _Subscription {
   const _Loaded(super.host, this.entries, this.checked);
 
@@ -95,6 +113,7 @@ class _AddLinkDialogState extends State<AddLinkDialog> {
   ProxyLink? _parsed;
   String? _error;
   _Subscription? _subscription;
+  _FetchFailure? _fetchFailure;
   var _fetchGeneration = 0;
 
   Store get _store => widget.store ?? Store();
@@ -130,6 +149,7 @@ class _AddLinkDialogState extends State<AddLinkDialog> {
     final trimmed = input.trim();
     _fetchGeneration += 1;
     _subscription = null;
+    _fetchFailure = null;
     if (trimmed.isEmpty) {
       setState(() {
         _parsed = null;
@@ -204,11 +224,33 @@ class _AddLinkDialogState extends State<AddLinkDialog> {
     }
     final host = url.host;
     final generation = ++_fetchGeneration;
-    setState(() => _subscription = _Fetching(host));
+    setState(() {
+      _subscription = _Fetching(host);
+      _fetchFailure = null;
+    });
     try {
-      final body = await (widget.fetch ?? SubscriptionFetcher.fetch)(url);
-      final entries = SubscriptionDecoder.decode(body);
+      final response = await (widget.fetch ?? fetchSubscription)(url);
       if (!mounted || generation != _fetchGeneration) return;
+      final failure = _deviceFailure(response);
+      if (failure != null) {
+        setState(() {
+          _subscription = null;
+          _fetchFailure = failure;
+        });
+        return;
+      }
+      final entries = SubscriptionDecoder.decode(response.body);
+      final notices = _noticeTexts(entries);
+      if (notices.isNotEmpty && !entries.any((e) => e is SubscriptionLink)) {
+        setState(() {
+          _subscription = null;
+          _fetchFailure = _FetchFailure(
+            'The provider sent a message instead of servers:',
+            notices,
+          );
+        });
+        return;
+      }
       // Servers already in the store start unchecked; the rest are wanted.
       final checked = <int>{
         for (var index = 0; index < entries.length; index++)
@@ -225,10 +267,40 @@ class _AddLinkDialogState extends State<AddLinkDialog> {
       if (!mounted || generation != _fetchGeneration) return;
       setState(() {
         _subscription = null;
-        _error = 'Cannot load the subscription: ${error.message}';
+        _fetchFailure = _FetchFailure(
+          'Cannot load the subscription: ${error.message}',
+        );
       });
     }
   }
+
+  /// The panel's verdict on this PC (docs/design/02-ux.md, `subscription.*`).
+  static _FetchFailure? _deviceFailure(SubscriptionResponse response) {
+    switch (response.deviceLimit) {
+      case DeviceLimitStatus.none:
+        return null;
+      case DeviceLimitStatus.limitReached:
+        return const _FetchFailure(
+          "This subscription's device limit is reached. Remove a device in "
+          "your provider's bot or account page, then fetch again.",
+        );
+      case DeviceLimitStatus.rejected:
+        List<SubscriptionEntry> entries;
+        try {
+          entries = SubscriptionDecoder.decode(response.body);
+        } on ProxyLinkException {
+          entries = const [];
+        }
+        return _FetchFailure(
+          'The provider did not accept this computer as a device.',
+          _noticeTexts(entries),
+        );
+    }
+  }
+
+  static List<String> _noticeTexts(List<SubscriptionEntry> entries) => [
+    for (final entry in entries.whereType<SubscriptionNotice>()) entry.text,
+  ];
 
   void _setChecked(int index, bool on) {
     if (_subscription case _Loaded(
@@ -273,9 +345,43 @@ class _AddLinkDialogState extends State<AddLinkDialog> {
 
   static String _summary(List<SubscriptionEntry> entries) {
     final links = entries.whereType<SubscriptionLink>().length;
-    final skipped = entries.length - links;
-    final result = StatusText.count(links, 'server');
-    return skipped > 0 ? '$result, $skipped skipped' : result;
+    final notices = entries.whereType<SubscriptionNotice>().length;
+    final skipped = entries.length - links - notices;
+    var result = StatusText.count(links, 'server');
+    if (skipped > 0) result += ', $skipped skipped';
+    if (notices > 0) result += ', ${StatusText.count(notices, 'notice')}';
+    return result;
+  }
+
+  /// Notices head the checklist, the rest keeps the body's order; indexes
+  /// stay the entries' own, so `checked` keeps addressing the right rows.
+  static List<int> _noticesFirst(List<SubscriptionEntry> entries) {
+    final indexes = [
+      for (var index = 0; index < entries.length; index++) index,
+    ];
+    return [
+      ...indexes.where((index) => entries[index] is SubscriptionNotice),
+      ...indexes.where((index) => entries[index] is! SubscriptionNotice),
+    ];
+  }
+
+  Widget _notices(BuildContext context, List<String> notices) {
+    final resources = FluentTheme.of(context).resources;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: resources.cardBackgroundFillColorDefault,
+        border: Border.all(color: resources.cardStrokeColorDefault),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final text in notices)
+            SecondaryText(text, maxLines: 4, overflow: TextOverflow.clip),
+        ],
+      ),
+    );
   }
 
   Widget _checklist(BuildContext context, _Loaded loaded) {
@@ -294,7 +400,7 @@ class _AddLinkDialogState extends State<AddLinkDialog> {
         shrinkWrap: true,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         children: [
-          for (var index = 0; index < loaded.entries.length; index++)
+          for (final index in _noticesFirst(loaded.entries))
             switch (loaded.entries[index]) {
               SubscriptionLink(:final link) => Padding(
                 padding: const EdgeInsets.symmetric(vertical: 2),
@@ -324,6 +430,23 @@ class _AddLinkDialogState extends State<AddLinkDialog> {
                       child: SecondaryText(
                         reason,
                         color: resources.textFillColorTertiary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              SubscriptionNotice(:final text) => Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(FluentIcons.info, size: 12),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: SecondaryText(
+                        text,
+                        maxLines: 3,
+                        overflow: TextOverflow.clip,
                       ),
                     ),
                   ],
@@ -360,6 +483,12 @@ class _AddLinkDialogState extends State<AddLinkDialog> {
             onChanged: _parse,
             onSubmitted: (_) => _submit(),
           ),
+          if (_isSubscriptionURL && subscription == null && _error == null) ...[
+            const SizedBox(height: 6),
+            const SecondaryText(
+              'Providers that limit devices will count this computer as one.',
+            ),
+          ],
           if (parsed != null) ...[
             const SizedBox(height: 12),
             _Preview(link: parsed),
@@ -396,6 +525,19 @@ class _AddLinkDialogState extends State<AddLinkDialog> {
               maxLines: 3,
               overflow: TextOverflow.clip,
             ),
+          ],
+          if (_fetchFailure case final failure?) ...[
+            const SizedBox(height: 8),
+            SecondaryText(
+              failure.message,
+              color: theme.resources.systemFillColorCritical,
+              maxLines: 3,
+              overflow: TextOverflow.clip,
+            ),
+            if (failure.notices.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              _notices(context, failure.notices),
+            ],
           ],
         ],
       ),
