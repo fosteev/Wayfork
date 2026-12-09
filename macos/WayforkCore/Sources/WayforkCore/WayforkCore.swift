@@ -2,7 +2,7 @@
 /// Used by both the app and the daemon; must never touch the UI or require privileges.
 public enum WayforkCore {
     /// Core module version. Kept in sync with the app's `MARKETING_VERSION`.
-    public static let version = "0.1.0"
+    public static let version = "0.12.0"
 }
 
 /// Identifiers shared by the app, the daemon and the launchd plist.
