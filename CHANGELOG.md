@@ -6,6 +6,11 @@ All notable changes to Wayfork are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.12.0] — 2026-12-09
+
+Subscriptions from device-limited providers on both platforms. Checked live on macOS
+against a Remnawave subscription; the Windows run is still owed.
+
 ### Added
 
 - Subscriptions from providers that limit devices (Remnawave and similar panels, whose
@@ -16,6 +21,11 @@ All notable changes to Wayfork are recorded here. The format follows
 - Provider notices dressed up as servers (`0.0.0.0` or loopback "servers" named "device
   not supported", "expires …") are shown as the provider's message and are never offered
   as tunnels. A reached device limit or a refused device is a plain error in the sheet.
+
+### Fixed
+
+- macOS: the core version string said `0.1.0`, so subscription requests went out as
+  `User-Agent: Wayfork/0.1.0`; it now follows the app version.
 
 ## [0.11.1] — 2026-11-16
 
