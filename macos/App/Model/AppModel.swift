@@ -307,9 +307,11 @@ final class AppModel {
         guard !bootstrapped else { return }
         bootstrapped = true
         logs.app(.info, "Wayfork \(appVersion) starting")
+        var canPruneOrphans = false
         do {
             let result = try await repository.load()
             store = result.store
+            canPruneOrphans = result.corruptBackup == nil
             if let summary = result.migrationSummary {
                 logs.app(.info, summary)
                 Alerts.show(title: "Rules upgraded to lists", message: summary)
@@ -338,7 +340,9 @@ final class AppModel {
         }
         await revertLeftoverControlChange()
         startControlServer()
-        try? secrets.removeOrphans(keeping: store)
+        if canPruneOrphans && !persistenceDisabled {
+            try? secrets.removeOrphans(keeping: store)
+        }
         seedFromDirectory()
         recomputeMissingSecrets()
         logs.minimumLevel = store.settings.logLevel

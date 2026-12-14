@@ -480,9 +480,11 @@ final class AppModel extends ChangeNotifier {
     if (_bootstrapped) return;
     _bootstrapped = true;
     logs.app(LogLevel.info, 'Wayfork $appVersion starting');
+    var canPruneOrphans = false;
     try {
       final result = await _repository.load();
       _store = result.store;
+      canPruneOrphans = result.corruptBackup == null;
       final migrationSummary = result.migrationSummary;
       if (migrationSummary != null) {
         logs.app(LogLevel.info, migrationSummary);
@@ -534,10 +536,12 @@ final class AppModel extends ChangeNotifier {
       logs.app(LogLevel.error, 'cannot load store: $error');
     }
     await _healAppRules();
-    try {
-      await _secrets.removeOrphans(_store);
-    } on Object catch (error) {
-      logs.app(LogLevel.warning, 'cannot prune orphaned secrets: $error');
+    if (canPruneOrphans && !_persistenceDisabled) {
+      try {
+        await _secrets.removeOrphans(_store);
+      } on Object catch (error) {
+        logs.app(LogLevel.warning, 'cannot prune orphaned secrets: $error');
+      }
     }
     await recomputeMissingSecrets();
     logs.minimumLevel = _store.settings.logLevel;

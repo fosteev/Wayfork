@@ -125,31 +125,53 @@ void main() {
       expect(h.model.transition, isNull);
     });
 
-    test('a newer store schema disables persistence', () async {
-      h = Harness();
-      h.storage.loadError = const StoreRepositoryException.newerSchema(
-        found: 3,
-        supported: 2,
-      );
-      await h.start();
-      expect(h.model.persistenceDisabled, isTrue);
-      expect(h.model.alerts.single.severity, AlertSeverity.critical);
-      expect(h.model.alerts.single.title, 'Settings from a newer Wayfork');
-      await h.model.setEnabled(h.sample.work.id, false);
-      expect(h.storage.saved, isEmpty);
-    });
+    List<SecretKey> seededKeys(Harness h) => [
+      SecretKey(SecretKind.ovpn, h.sample.work.id),
+      SecretKey(SecretKind.credentials, h.sample.work.id),
+      SecretKey(SecretKind.uuid, h.sample.home.id),
+    ];
 
-    test('a reset store is reported with its backup', () async {
+    test(
+      'a newer store schema disables persistence and preserves secrets',
+      () async {
+        h = Harness();
+        h.storage.loadError = const StoreRepositoryException.newerSchema(
+          found: 3,
+          supported: 2,
+        );
+        await h.start();
+        expect(h.model.persistenceDisabled, isTrue);
+        expect(h.model.alerts.single.severity, AlertSeverity.critical);
+        expect(h.model.alerts.single.title, 'Settings from a newer Wayfork');
+        expect(await h.secrets.allKeys(), unorderedEquals(seededKeys(h)));
+        await h.model.setEnabled(h.sample.work.id, false);
+        expect(h.storage.saved, isEmpty);
+      },
+    );
+
+    test(
+      'a reset store is reported with its backup and preserves secrets',
+      () async {
+        h = Harness();
+        h.storage.stored = Store.empty;
+        h.storage.corruptBackup = File(r'C:\Users\x\store.json.corrupt-1');
+        await h.start();
+        expect(h.model.alerts.single.title, 'Settings were reset');
+        expect(
+          h.model.alerts.single.action,
+          const AppAction.revealFile(r'C:\Users\x\store.json.corrupt-1'),
+        );
+        expect(await h.secrets.allKeys(), unorderedEquals(seededKeys(h)));
+        h.model.dismissAlert(h.model.alerts.single);
+        expect(h.model.alerts, isEmpty);
+      },
+    );
+
+    test('a store load error preserves secrets', () async {
       h = Harness();
-      h.storage.corruptBackup = File(r'C:\Users\x\store.json.corrupt-1');
+      h.storage.loadError = StateError('disk read failed');
       await h.start();
-      expect(h.model.alerts.single.title, 'Settings were reset');
-      expect(
-        h.model.alerts.single.action,
-        const AppAction.revealFile(r'C:\Users\x\store.json.corrupt-1'),
-      );
-      h.model.dismissAlert(h.model.alerts.single);
-      expect(h.model.alerts, isEmpty);
+      expect(await h.secrets.allKeys(), unorderedEquals(seededKeys(h)));
     });
 
     test('mirrors the launch-at-login registration', () async {
