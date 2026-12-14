@@ -6,6 +6,23 @@ All notable changes to Wayfork are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.13.1] — 2026-12-14
+
+Keep tunnel latency steady across sing-box restarts when toggling a tunnel on both macOS
+and Windows.
+
+### Fixed
+
+- **Latency preserved across tunnel toggles (macOS & Windows).** Enabling or disabling one
+  tunnel no longer clears latency history and sparklines or re-probes every other tunnel
+  from scratch when sing-box restarts. Both the macOS daemon (`LatencyProber`) and Windows
+  service now keep existing tunnel samples across restarts, drop disabled tunnels, probe
+  only newly enabled tunnels immediately, and re-apply *first live* group selectors;
+  histories still clear on Turn Off.
+- **No blank latency flash during restart.** Both the macOS and Windows apps keep the last
+  known latency figures visible on untouched tunnels while sing-box restarts, instead of
+  flashing `—` until the next traffic snapshot arrives.
+
 ## [0.13.0] — 2026-12-14
 
 Named rule lists (F24), redesigned Split Workspace Rules UI, Route Trace, and live
