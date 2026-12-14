@@ -45,22 +45,24 @@ actor LatencyProber {
         groups = source
     }
 
-    /// sing-box is up on `endpoint`: histories start over, the first round runs at once.
+    /// sing-box is up on `endpoint`: keep existing histories across restarts, probe only
+    /// tunnels without a sample yet right away, then continue on the regular interval.
     func start(_ endpoint: ClashAPIEndpoint) {
         pause()
-        tracker.clear()
         generation += 1
         let generation = generation
         round = Task { [weak self] in
+            guard let self else { return }
+            await self.probeRound(endpoint, generation: generation, onlyMissing: true)
             while !Task.isCancelled {
-                guard let self else { return }
-                await self.probeRound(endpoint, generation: generation)
                 try? await Task.sleep(for: .seconds(LatencyProbe.interval))
+                guard !Task.isCancelled else { return }
+                await self.probeRound(endpoint, generation: generation)
             }
         }
     }
 
-    /// sing-box went down: stop probing; the histories are cleared on the next start.
+    /// sing-box went down: stop probing; histories survive restarts and clear on `reset`.
     func pause() {
         round?.cancel()
         round = nil
@@ -82,10 +84,13 @@ actor LatencyProber {
         tracker.resetStreak(tunnel: tunnel)
     }
 
-    private func probeRound(_ endpoint: ClashAPIEndpoint, generation: Int) async {
+    private func probeRound(
+        _ endpoint: ClashAPIEndpoint, generation: Int, onlyMissing: Bool = false
+    ) async {
         let ids = await tunnels()
         tracker.retain(tunnels: Set(ids))
-        for id in ids {
+        let targets = onlyMissing ? ids.filter { tracker.samples[$0] == nil } : ids
+        for id in targets {
             guard generation == self.generation, round != nil else { return }
             let milliseconds = await probe(tunnel: id, at: endpoint)
             guard generation == self.generation, round != nil else { return }

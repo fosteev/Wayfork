@@ -232,9 +232,13 @@ func (s *Supervisor) probeTargets() []string {
 	if s.plan == nil {
 		return nil
 	}
+	openVPN := make(map[string]bool, len(s.plan.OpenVPN))
+	for _, runtime := range s.plan.OpenVPN {
+		openVPN[runtime.ID] = true
+	}
 	targets := []string{}
 	for _, id := range s.plan.RoutedTunnelIDs() {
-		if _, hasSession := s.sessions[id]; hasSession {
+		if openVPN[id] {
 			if state, ok := s.status.Tunnels[id]; !ok || state.Kind != core.TunnelConnected {
 				continue
 			}
@@ -402,6 +406,12 @@ func (s *Supervisor) performApply(ctx context.Context, plan core.RuntimePlan) co
 		if actions.SingBox.Kind == core.SingBoxRestart {
 			s.engine.Stop()
 		}
+		// Publish the plan before engine.Start so the prober's initial round sees the
+		// new routed tunnels and groups immediately.
+		s.mu.Lock()
+		planCopy := plan
+		s.plan = &planCopy
+		s.mu.Unlock()
 		s.updateStatus(func(status *core.RuntimeStatus) { status.ProxyPortInUse = []string{} })
 		if err := s.engine.Start(ctx); err != nil {
 			// F17: a local proxy port another program holds — start once more without

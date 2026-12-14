@@ -11,7 +11,7 @@ extension AppModelGroups on AppModel {
   Map<String, GroupState> get groupStates => _traffic?.groups ?? const {};
 
   Map<String, LatencySample> get _latencySamples =>
-      _traffic?.latency ?? const {};
+      _traffic?.latency ?? _cachedLatency;
 
   Map<String, TunnelState> get _tunnelStates => _status?.tunnels ?? const {};
 

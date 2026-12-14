@@ -207,8 +207,9 @@ actor Supervisor {
     /// only through the probe, so a crash-looping xray must turn into "Not reachable".
     private func probeTargets() -> [String] {
         guard let plan else { return [] }
+        let openVPNIDs = Set(plan.openVPN.map(\.id))
         return plan.routedTunnelIDs.filter { id in
-            guard sessions[id] != nil else { return true }
+            guard openVPNIDs.contains(id) else { return true }
             if case .connected = status.tunnels[id] { return true }
             return false
         }
@@ -299,6 +300,9 @@ actor Supervisor {
                 if actions.singBox == .restart {
                     await engine.stop()
                 }
+                // Publish the plan before `engine.start()` so the prober's initial round
+                // sees the new routed tunnels and groups immediately.
+                self.plan = plan
                 status.proxyPortInUse = []
                 do throws(DaemonError) {
                     try await engine.start()

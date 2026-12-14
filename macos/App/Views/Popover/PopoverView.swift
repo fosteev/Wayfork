@@ -265,7 +265,7 @@ struct TunnelCardView: View {
                 Text(tunnel.name).fontWeight(.semibold).lineLimit(1)
                 if card.isDefault { AccentBadge(text: "Default") }
                 Spacer(minLength: 4)
-                if showsLatency(card) {
+                if showsLatency(card, sample: latency) {
                     LatencyLabel(sample: latency)
                     if let latency { SparklineView(sample: latency) }
                 }
@@ -327,9 +327,11 @@ struct TunnelCardView: View {
         model.globalState.isRunning && card.glyph == .up
     }
 
-    /// Latency for connected and unreachable tunnels while routing is on (F14).
-    private func showsLatency(_ card: TunnelPresentation) -> Bool {
-        model.globalState.isRunning && (card.glyph == .up || card.status == "Not reachable")
+    /// Latency for connected and unreachable tunnels while routing is on (F14), kept steady
+    /// across brief sing-box restarts.
+    private func showsLatency(_ card: TunnelPresentation, sample: LatencySample?) -> Bool {
+        (model.globalState.isRunning && (card.glyph == .up || card.status == "Not reachable"))
+            || (model.isEngineRestarting && sample != nil)
     }
 
     @ViewBuilder

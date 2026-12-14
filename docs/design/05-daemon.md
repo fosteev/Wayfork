@@ -355,8 +355,10 @@ runs and the Clash API is up:
   prober only updates its map, the sampler copies it), so the app has one subscription
   and one staleness rule. Reconnect / Retry from the card resets the streak so the state
   is re-evaluated at once rather than after three more rounds.
-- A round is skipped while an `apply` or `stop` is in flight; a sing-box restart clears
-  the histories.
+- A round is skipped while an `apply` or `stop` is in flight. A sing-box restart keeps
+  existing tunnel histories (dropping tunnels that left the plan), immediately probes only
+  tunnels without a sample yet, re-applies *first live* selectors, and resumes the regular
+  interval; only Turn Off (`reset`) clears every history.
 - **On-demand Probe** (07-rule-testing.md; lands together with the L2 tester, not with
   M9): `probe(host:, via:)` is a new XPC call —
   `GET /proxies/<tag>/delay?url=https://<host>/&timeout=10000` once, result or error

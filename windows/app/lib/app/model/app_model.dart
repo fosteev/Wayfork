@@ -172,6 +172,10 @@ final class AppModel extends ChangeNotifier {
   DaemonInfo? _serviceInfo;
   TrafficSnapshot? _traffic;
 
+  /// Last known per-tunnel latency (F14), preserved across brief sing-box
+  /// restarts so toggling one tunnel does not blank the others.
+  Map<String, LatencySample> _cachedLatency = const {};
+
   /// F20: samples of `traffic.exits`, oldest first, trimmed to a bit over
   /// the ring window — answers *Last 5 min*.
   final List<(DateTime, Map<String, ExitStats>)> _exitsRing = [];
@@ -218,6 +222,14 @@ final class AppModel extends ChangeNotifier {
   bool get desiredOn => _desiredOn;
   ServiceClientState get serviceState => _serviceState;
   DaemonInfo? get serviceInfo => _serviceInfo;
+
+  /// True while sing-box is restarting under an active session (e.g. toggling
+  /// a tunnel).
+  bool get isEngineRestarting =>
+      _desiredOn &&
+      _transition is! AppTransitionStopping &&
+      (_status?.engine is EngineStateStopped ||
+          _status?.engine is EngineStateStarting);
 
   /// Latest traffic sample (F9); null while off and when no sample arrived
   /// for [trafficStaleAfter], so the UI shows `—` instead of stale figures.
@@ -874,7 +886,13 @@ final class AppModel extends ChangeNotifier {
     if (status.resolverOverride != old?.resolverOverride) {
       _logResolverOverride(status.resolverOverride, old?.resolverOverride);
     }
-    if (!status.engine.isRunning) _clearTraffic();
+    if (!status.engine.isRunning) {
+      final keepLatency =
+          _desiredOn &&
+          _transition is! AppTransitionStopping &&
+          status.engine is! EngineStateFailed;
+      _clearTraffic(keepLatency: keepLatency);
+    }
     if (_transition is AppTransitionStarting &&
         globalState != const GlobalState.starting()) {
       _startingTimer?.cancel();
@@ -971,19 +989,21 @@ final class AppModel extends ChangeNotifier {
   void _handleTraffic(TrafficSnapshot snapshot) {
     if (!_desiredOn || _status?.engine.isRunning != true) return;
     _traffic = snapshot;
+    _cachedLatency = snapshot.latency;
     recordExitsSample(snapshot);
     _trafficStaleTimer?.cancel();
     _trafficStaleTimer = Timer(trafficStaleAfter, () {
-      _traffic = null;
+      _clearTraffic();
       notifyListeners();
     });
     notifyListeners();
   }
 
-  void _clearTraffic() {
+  void _clearTraffic({bool keepLatency = false}) {
     _trafficStaleTimer?.cancel();
     _trafficStaleTimer = null;
     _traffic = null;
+    if (!keepLatency) _cachedLatency = const {};
   }
 
   /// F12: the service's hold on the system resolver, as it changes.

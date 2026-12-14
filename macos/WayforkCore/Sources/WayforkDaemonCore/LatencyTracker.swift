@@ -55,7 +55,7 @@ public struct LatencyTracker: Sendable, Equatable {
         samples = samples.filter { tunnels.contains($0.key) }
     }
 
-    /// sing-box restarted or Turn Off: histories start over.
+    /// Turn Off: histories start over.
     public mutating func clear() {
         samples = [:]
     }

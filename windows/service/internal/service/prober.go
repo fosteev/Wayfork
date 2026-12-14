@@ -58,11 +58,11 @@ func (p *LatencyProber) SetGroupSource(source func() map[string][]string) {
 	p.groups = source
 }
 
-// Start (re)starts the rounds; histories start over, the first round runs at once.
+// Start (re)starts the rounds: histories survive restarts, tunnels without a sample yet
+// are probed right away, and periodic rounds follow on the regular interval.
 func (p *LatencyProber) Start(endpoint core.ClashAPIEndpoint) {
 	p.Pause()
 	p.mu.Lock()
-	p.tracker.Clear()
 	p.generation++
 	generation := p.generation
 	ctx, cancel := context.WithCancel(context.Background())
@@ -71,7 +71,7 @@ func (p *LatencyProber) Start(endpoint core.ClashAPIEndpoint) {
 	go p.rounds(ctx, endpoint, generation)
 }
 
-// Pause stops the rounds; histories are cleared on the next start.
+// Pause stops the rounds; histories survive restarts and clear on Reset.
 func (p *LatencyProber) Pause() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -104,13 +104,14 @@ func (p *LatencyProber) Retry(tunnel string) {
 }
 
 func (p *LatencyProber) rounds(ctx context.Context, endpoint core.ClashAPIEndpoint, generation int) {
+	p.round(ctx, endpoint, generation, true)
 	for {
-		p.round(ctx, endpoint, generation)
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(time.Duration(core.ProbeIntervalSeconds) * time.Second):
 		}
+		p.round(ctx, endpoint, generation, false)
 	}
 }
 
@@ -120,7 +121,7 @@ func (p *LatencyProber) alive(generation int) bool {
 	return generation == p.generation && p.cancel != nil
 }
 
-func (p *LatencyProber) round(ctx context.Context, endpoint core.ClashAPIEndpoint, generation int) {
+func (p *LatencyProber) round(ctx context.Context, endpoint core.ClashAPIEndpoint, generation int, onlyMissing bool) {
 	p.mu.Lock()
 	ids := p.tunnels()
 	retained := make(map[string]bool, len(ids))
@@ -128,8 +129,19 @@ func (p *LatencyProber) round(ctx context.Context, endpoint core.ClashAPIEndpoin
 		retained[id] = true
 	}
 	p.tracker.Retain(retained)
+	var targets []string
+	if onlyMissing {
+		samples := p.tracker.Samples()
+		for _, id := range ids {
+			if _, ok := samples[id]; !ok {
+				targets = append(targets, id)
+			}
+		}
+	} else {
+		targets = ids
+	}
 	p.mu.Unlock()
-	for _, id := range ids {
+	for _, id := range targets {
 		if !p.alive(generation) {
 			return
 		}

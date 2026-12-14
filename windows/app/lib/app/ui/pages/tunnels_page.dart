@@ -236,11 +236,13 @@ class _TunnelRow extends StatelessWidget {
             ),
             const SizedBox(width: 10),
             // F14: the same number as the card, for connected tunnels only.
-            if (model.globalState.isRunning &&
-                (summary.glyph == StatusGlyph.up ||
-                    summary.text.startsWith('Not reachable'))) ...[
-              LatencyLabel(sample: model.latency(tunnel)),
-              if (model.latency(tunnel) case final latency?) ...[
+            if (model.latency(tunnel) case final latency
+                when (model.globalState.isRunning &&
+                        (summary.glyph == StatusGlyph.up ||
+                            summary.text.startsWith('Not reachable'))) ||
+                    (model.isEngineRestarting && latency != null)) ...[
+              LatencyLabel(sample: latency),
+              if (latency != null) ...[
                 const SizedBox(width: 6),
                 SparklineView(sample: latency),
               ],

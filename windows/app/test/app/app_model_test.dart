@@ -740,6 +740,51 @@ void main() {
       await h.settle(const Duration(milliseconds: 150));
       expect(h.model.traffic, isNull);
     });
+
+    test('latency survives brief engine restarts and clears on turn off', () async {
+      h = Harness();
+      await h.startOn();
+      h.service.current.pushStatus(
+        running(planHash: h.model.lastPlan!.planHash),
+      );
+      final sample = LatencySample(milliseconds: 58, history: const [58]);
+      final snapshot = TrafficSnapshot(
+        sampledAt: fakeSince,
+        interval: 1,
+        tunnels: {h.sample.home.id: const TrafficCounters(connections: 1)},
+        direct: const TrafficCounters(),
+        latency: {h.sample.home.id: sample},
+      );
+      h.service.current.push(ServiceEvent.trafficChanged, snapshot.toJson());
+      await pumpEventQueue();
+      expect(h.model.latency(h.sample.home), sample);
+
+      // Engine restarts (e.g. another tunnel toggled): traffic clears, latency stays.
+      h.service.current.pushStatus(RuntimeStatus.stopped);
+      await pumpEventQueue();
+      expect(h.model.traffic, isNull);
+      expect(h.model.isEngineRestarting, isTrue);
+      expect(h.model.latency(h.sample.home), sample);
+
+      h.service.current.pushStatus(
+        RuntimeStatus(engine: const EngineState.starting()),
+      );
+      await pumpEventQueue();
+      expect(h.model.isEngineRestarting, isTrue);
+      expect(h.model.latency(h.sample.home), sample);
+
+      // Engine back up before the first snapshot arrives: still no blank flash.
+      h.service.current.pushStatus(
+        running(planHash: h.model.lastPlan!.planHash),
+      );
+      await pumpEventQueue();
+      expect(h.model.isEngineRestarting, isFalse);
+      expect(h.model.latency(h.sample.home), sample);
+
+      // Turn Off clears cached latency.
+      await h.model.turnOff();
+      expect(h.model.latency(h.sample.home), isNull);
+    });
   });
 
   group('tunnels', () {

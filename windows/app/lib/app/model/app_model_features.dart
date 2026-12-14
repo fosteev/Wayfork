@@ -8,7 +8,14 @@ extension AppModelFeatures on AppModel {
 
   /// Latest probe of a tunnel; null before the first round or without a fresh
   /// sample.
-  LatencySample? latency(Tunnel tunnel) => _traffic?.latency[tunnel.id];
+  LatencySample? latency(Tunnel tunnel) {
+    if (!_desiredOn || !tunnel.isEnabled) return null;
+    if (tunnel.kind.isOpenVPN &&
+        tunnelState(tunnel.id) is! TunnelStateConnected) {
+      return null;
+    }
+    return (_traffic?.latency ?? _cachedLatency)[tunnel.id];
+  }
 
   // Recent hosts (F15)
 

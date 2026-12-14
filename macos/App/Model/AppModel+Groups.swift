@@ -12,13 +12,13 @@ extension AppModel {
 
     func groupCard(for group: TunnelGroup) -> TunnelPresentation {
         StatusText.groupCard(
-            group: group, store: store, global: globalState, latency: traffic?.latency ?? [:],
+            group: group, store: store, global: globalState, latency: latencySamples,
             groups: groupStates, states: status?.tunnels ?? [:], missingSecrets: missingSecrets)
     }
 
     func groupMembers(for group: TunnelGroup) -> [GroupMemberRow] {
         StatusText.groupMembers(
-            group: group, store: store, global: globalState, latency: traffic?.latency ?? [:],
+            group: group, store: store, global: globalState, latency: latencySamples,
             groups: groupStates, states: status?.tunnels ?? [:], missingSecrets: missingSecrets)
     }
 
@@ -26,13 +26,13 @@ extension AppModel {
         text: String, glyph: StatusGlyph, isError: Bool
     ) {
         StatusText.groupRowSummary(
-            group: group, store: store, global: globalState, latency: traffic?.latency ?? [:],
+            group: group, store: store, global: globalState, latency: latencySamples,
             groups: groupStates, states: status?.tunnels ?? [:], missingSecrets: missingSecrets)
     }
 
     func groupHint(for group: TunnelGroup) -> (text: String, isError: Bool) {
         StatusText.groupHint(
-            group: group, store: store, global: globalState, latency: traffic?.latency ?? [:],
+            group: group, store: store, global: globalState, latency: latencySamples,
             groups: groupStates, states: status?.tunnels ?? [:], missingSecrets: missingSecrets)
     }
 

@@ -76,7 +76,7 @@ func (t *LatencyTracker) Retain(tunnels map[string]bool) {
 	}
 }
 
-// Clear forgets every history (sing-box restarted or Turn Off).
+// Clear forgets every history (Turn Off).
 func (t *LatencyTracker) Clear() { t.samples = map[string]LatencySample{} }
 
 // Samples returns a copy of the latest samples for the snapshot.

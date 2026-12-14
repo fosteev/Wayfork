@@ -326,8 +326,9 @@ class _TunnelCard extends StatelessWidget {
     // for the unreachable ones (F14).
     final showsRate = running && card.glyph == StatusGlyph.up;
     final showsLatency =
-        running &&
-        (card.glyph == StatusGlyph.up || card.status == 'Not reachable');
+        (running &&
+            (card.glyph == StatusGlyph.up || card.status == 'Not reachable')) ||
+        (model.isEngineRestarting && latency != null);
     return HoverButton(
       onPressed: () => _open(context),
       builder: (context, states) => Opacity(

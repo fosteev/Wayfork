@@ -35,6 +35,9 @@ final class AppModel {
     /// Latest traffic sample (F9); nil while off and when no sample arrived for
     /// `TrafficFormat.staleAfter` seconds, so the popover shows `—` instead of stale figures.
     private(set) var traffic: TrafficSnapshot?
+    /// Last known per-tunnel latency (F14), preserved across brief sing-box restarts so
+    /// toggling one tunnel does not blank or reset the other tunnels' latency.
+    private(set) var cachedLatency: [String: LatencySample] = [:]
     /// Recent rows dismissed with × (F15); forgotten on Turn On.
     var hiddenRecentHosts: Set<String> = []
     /// Tunnels whose OpenVPN body / VLESS UUID is not in Keychain (imported without secrets).
@@ -218,9 +221,24 @@ final class AppModel {
 
     var directTraffic: TrafficCounters? { traffic?.direct }
 
+    /// True while sing-box is restarting under an active session (e.g. toggling a tunnel).
+    var isEngineRestarting: Bool {
+        guard desiredOn, transition != .stopping, let engine = status?.engine else { return false }
+        switch engine {
+        case .stopped, .starting: return true
+        case .running, .failed: return false
+        }
+    }
+
+    var latencySamples: [String: LatencySample] {
+        traffic?.latency ?? cachedLatency
+    }
+
     /// Latest probe of a tunnel (F14); nil before the first round or without a fresh sample.
     func latency(for tunnel: Tunnel) -> LatencySample? {
-        traffic?.latency[tunnel.id.uuidString.lowercased()]
+        guard desiredOn, tunnel.isEnabled else { return nil }
+        if case .openVPN = tunnel.kind, tunnelState(tunnel.id)?.isConnected != true { return nil }
+        return latencySamples[tunnel.id.uuidString.lowercased()]
     }
 
     func ruleCount(for tunnelID: UUID) -> Int {
@@ -658,7 +676,14 @@ final class AppModel {
         if new.resolverOverride != old?.resolverOverride {
             logResolverOverride(new.resolverOverride, previous: old?.resolverOverride)
         }
-        if !new.engine.isRunning { clearTraffic() }
+        if !new.engine.isRunning {
+            let keepLatency: Bool
+            switch new.engine {
+            case .stopped, .starting: keepLatency = desiredOn && transition != .stopping
+            case .running, .failed: keepLatency = false
+            }
+            clearTraffic(keepLatency: keepLatency)
+        }
         if case .starting = transition, globalState != .starting {
             startingTimeoutTask?.cancel()
             setTransition(nil)
@@ -733,19 +758,21 @@ final class AppModel {
     private func handleTraffic(_ snapshot: TrafficSnapshot) {
         guard desiredOn, status?.engine.isRunning == true else { return }
         traffic = snapshot
+        cachedLatency = snapshot.latency
         recordExitsSample(snapshot)
         trafficStaleTask?.cancel()
         trafficStaleTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(TrafficFormat.staleAfter))
             guard let self, !Task.isCancelled else { return }
-            traffic = nil
+            clearTraffic()
         }
     }
 
-    private func clearTraffic() {
+    private func clearTraffic(keepLatency: Bool = false) {
         trafficStaleTask?.cancel()
         trafficStaleTask = nil
         traffic = nil
+        if !keepLatency { cachedLatency = [:] }
     }
 
     /// F12: the daemon's hold on the system resolver, as it changes.
