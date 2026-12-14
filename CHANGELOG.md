@@ -6,6 +6,48 @@ All notable changes to Wayfork are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.13.0] — 2026-12-14
+
+Named rule lists (F24), redesigned Split Workspace Rules UI, Route Trace, and live
+per-rule traffic on both macOS and Windows.
+
+### Added
+
+- **Named rule lists (F24).** Rules now live in user-owned purpose lists (such as AI
+  Services, Work, or Banks) independent of exits. Switch a list's exit in one click from
+  Settings, the macOS menu bar popover, or the Windows Dashboard/tray with a 10-second
+  Undo bar; pin individual rules to keep their own exit across list switches; pause whole
+  lists (skipping all rows including pins). Existing stores migrate automatically,
+  preserving runtime precedence and placing previously inactive duplicates into visibly
+  paused lists.
+- **Split Workspace Rules UI (macOS & Windows).** Settings › Rules is now a two-pane
+  workspace: a left rail with `Search or test site…`, `Direct first`, draggable numbered
+  `Priority lists` (accepting dragged rule rows from the table), `Discovery › Recent
+  sites`, and a pinned `Everything else` fallback footer; and a right detail pane with
+  inline quick-add, bulk multi-select actions (`Move to list`, `Pause`, `Delete`),
+  quiet inline match/protocol pickers, clickable pin chips, `Shadowed by <List> · Show →`
+  jumps, and popover/dialog notes.
+- **Route Trace.** Typing a domain or IPv4/CIDR into the Rules search bar evaluates it
+  against the exact active sing-box rule order (`RuleTrace`) and shows which exit and
+  list win, which later rules are shadowed, and caveats when active app or transport-narrowed
+  rules could apply.
+- **Per-rule traffic (macOS & Windows).** Both the macOS daemon and Windows Go service
+  now attribute live per-connection rates and totals to the winning F24 rule UUID,
+  displayed inline per row (`tabular-nums`, full breakdown in tooltips) and aggregated on
+  each list in the rail without rebuilding inline editors on 1-second ticks.
+
+### Changed
+
+- **Store schema 4, export version 4.** Stores and exports written by 0.13.0 carry named
+  rule lists; older builds refuse them cleanly instead of discarding list metadata.
+- **Settings window sizing (macOS).** Default window size raised from `820 × 560` to
+  `920 × 600` (minimum `840 × 520`), removing the rigid inner 800 pt lock on Rules.
+
+### Fixed
+
+- Preserve stored Keychain / DPAPI secrets when `store.json` fails to load, comes from a
+  newer schema, or is reset to a backup, instead of pruning them as orphans on startup.
+
 ## [0.12.0] — 2026-12-09
 
 Subscriptions from device-limited providers on both platforms. Checked live on macOS
