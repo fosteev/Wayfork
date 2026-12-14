@@ -1391,6 +1391,27 @@ Stage-3 core tests, static prototype renders and stage-5 Flutter widget/model ch
 separate evidence. No Windows installation, live routing or final native appearance
 acceptance is claimed here.
 
+**Split Workspace & per-rule traffic parity:** Rules adopts the Direction A Split Workspace
+from [prototype/rules-split.html](prototype/rules-split.html) inside the existing Fluent
+NavigationView (`minimumSize: 880 × 600`, `initialSize: 1040 × 720`). The left rail (~236 px)
+houses `Search or test site…`, `+` (`New list`), `Direct first`, draggable `Priority lists`
+(also accepting dragged rule rows from the right table), `Discovery` › `Recent sites`, and the
+pinned `Everything else` footer. The right pane shows the selected list's header, contextual
+paused/offline banner, aligned rule table with single-line per-rule traffic, popover/dialog
+notes (removing the permanent `TextBox` from every row), clickable pin chips,
+`Shadowed by <List> · Show →`, bottom quick-add bar (replaced by a bulk action bar when two or
+more rows are selected), `Recent sites` with split `+ <last list> | ▾` actions, and Search +
+pure `RuleTrace` verdicts. Shared `RuleListBadge`, `RuleRouteMenu`, `EverythingElseRow` and
+`ListRouteUndoBar` stay compatible with Dashboard and the native tray.
+
+In `windows/service`, `ClashConnection.RuleID()` parses sing-box's exact F24 route shape
+(`rule_set=rules-r-<uuid> => route(...)` with optional `network=tcp|udp`) and
+`TrafficAccumulator` tracks per-rule counters in `TrafficSnapshot.Rules`. On the wire, an
+absent `rules` field (`nil`) signals an older service (`—` in the UI), while an empty map
+(`{}`) signals a supported service with no attributed rule traffic yet (`0 B/s`). The Flutter
+Rules page isolates live traffic subscriptions to its traffic/rate cells so inline editing is
+not rebuilt on 1 s traffic ticks.
+
 ## Open items
 
 - **t1/pilot-gps user flow (not a Windows issue) — resolved 2026-08-27.** In S5 the

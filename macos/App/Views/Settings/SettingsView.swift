@@ -12,7 +12,7 @@ struct SettingsView: View {
             List(AppModel.SettingsSection.allCases, selection: $model.settingsSection) { section in
                 Label(section.title, systemImage: icon(for: section)).tag(section)
             }
-            .navigationSplitViewColumnWidth(180)
+            .navigationSplitViewColumnWidth(min: 148, ideal: 164, max: 184)
         } detail: {
             Group {
                 switch model.settingsSection {
@@ -23,7 +23,7 @@ struct SettingsView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .frame(minWidth: 700, minHeight: 460)
+        .frame(minWidth: 840, minHeight: 520)
         .dropDestination(for: URL.self) { urls, _ in
             let profiles = urls.filter {
                 ["ovpn", "conf"].contains($0.pathExtension.lowercased())

@@ -348,11 +348,11 @@ void main() {
   });
 
   testWidgets(
-    'Ctrl multiselection moves rows together and list drag reaches end target',
+    'Ctrl multiselection opens bulk bar, moves rows together and priority drag reaches end target',
     (tester) async {
       final first = RuleList(
         name: 'First',
-        target: const RuleListExit(RuleTargetDirect()),
+        target: const RuleListEverythingElse(),
       );
       final second = RuleList(
         name: 'Second',
@@ -368,7 +368,6 @@ void main() {
         tester,
         store: Store(lists: [first, second], rules: [a, b]),
       );
-      app.model.listPreferences.expanded.addAll([first.id, second.id]);
       await tester.pumpWidget(
         scoped(
           app.model,
@@ -387,9 +386,8 @@ void main() {
       await tester.tap(find.text('b.example'));
       await tester.pump(const Duration(milliseconds: 350));
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-      await tester.tap(find.text('a.example'), buttons: kSecondaryButton);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Move to list'));
+      expect(find.text('2 rules selected'), findsOneWidget);
+      await tester.tap(find.text('Move to list ▾'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Second').last);
       await tester.pumpAndSettle();
@@ -398,10 +396,10 @@ void main() {
         app.model.store.rulesIn(second.id).last.target,
         const RuleTargetDirect(),
       );
-      final grip = find.byTooltip('Drag to reorder lists').first;
+      final firstRail = find.byKey(ValueKey('rail-list-${first.id}'));
       final end = find.byKey(const ValueKey('list-order-end'));
       await tester.ensureVisible(end);
-      final gesture = await tester.startGesture(tester.getCenter(grip));
+      final gesture = await tester.startGesture(tester.getCenter(firstRail));
       await tester.pump(const Duration(milliseconds: 100));
       await gesture.moveTo(tester.getCenter(end));
       await tester.pump();

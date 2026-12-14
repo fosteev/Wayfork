@@ -184,7 +184,41 @@ void main() {
     );
     expect(decoded, snapshot);
     expect(decoded.countersForTunnel('missing'), TrafficCounters.zero);
+    expect(
+      decoded.countersForRule('00000000-0000-4000-8000-000000000101'),
+      isNull,
+    );
     expect(RuntimeStatus.stopped.resolverOverride, const ResolverOverrideOff());
+
+    final supportedIdle = TrafficSnapshot(
+      sampledAt: Fixtures.date,
+      interval: 1,
+      tunnels: const {},
+      direct: TrafficCounters.zero,
+      rules: const {},
+    );
+    final decodedIdle = TrafficSnapshot.fromJson(
+      IpcCodec.decode(IpcCodec.encode(supportedIdle))! as Map<String, Object?>,
+    );
+    expect(decodedIdle, supportedIdle);
+    expect(
+      decodedIdle.countersForRule('00000000-0000-4000-8000-000000000101'),
+      TrafficCounters.zero,
+    );
+
+    const ruleID = '00000000-0000-4000-8000-000000000101';
+    final populated = TrafficSnapshot(
+      sampledAt: Fixtures.date,
+      interval: 1,
+      tunnels: const {},
+      direct: TrafficCounters.zero,
+      rules: const {ruleID: counters},
+    );
+    final decodedPopulated = TrafficSnapshot.fromJson(
+      IpcCodec.decode(IpcCodec.encode(populated))! as Map<String, Object?>,
+    );
+    expect(decodedPopulated, populated);
+    expect(decodedPopulated.countersForRule(ruleID.toUpperCase()), counters);
   });
 
   test('traffic counters read a missing one-way count as zero', () {

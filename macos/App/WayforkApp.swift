@@ -23,7 +23,7 @@ struct WayforkApp: App {
                 .environment(model)
                 .onAppear { model.windowOpener = { id in openWindow(id: id) } }
         }
-        .defaultSize(width: 820, height: 560)
+        .defaultSize(width: 920, height: 600)
         .windowResizability(.contentMinSize)
 
         Window("Logs", id: AppModel.logsWindowID) {

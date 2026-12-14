@@ -194,7 +194,7 @@ public enum RuleValidator {
             }.map(\.id))
     }
 
-    private static func resolvedCandidates(_ store: Store, routedExitIDs: Set<UUID>? = nil)
+    static func resolvedCandidates(_ store: Store, routedExitIDs: Set<UUID>? = nil)
         -> [ResolvedRule]
     {
         let available = routedExitIDs ?? availableExitIDs(store)

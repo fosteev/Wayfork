@@ -225,6 +225,18 @@ func TestSmallPayloadsWire(t *testing.T) {
 	if decodedSnapshot.CountersForTunnel("a") != counters || decodedSnapshot.CountersForTunnel("missing") != (TrafficCounters{}) {
 		t.Errorf("snapshot round trip = %+v", decodedSnapshot)
 	}
+	if _, ok := decodedSnapshot.CountersForRule(idA); ok {
+		t.Errorf("missing rules field must report unsupported (ok=false), got %+v", decodedSnapshot.Rules)
+	}
+	snapshot.Rules = map[string]TrafficCounters{}
+	if got := mustMarshal(t, snapshot); !strings.Contains(got, `"rules":{}`) {
+		t.Errorf("empty non-nil rules must encode as {}: %s", got)
+	}
+	var supported TrafficSnapshot
+	mustUnmarshal(t, mustMarshal(t, snapshot), &supported)
+	if got, ok := supported.CountersForRule(idA); !ok || got != (TrafficCounters{}) {
+		t.Errorf("supported empty rules = %+v, ok=%v", got, ok)
+	}
 	if got := mustMarshal(t, TrafficSnapshot{}); !strings.Contains(got, `"tunnels":{}`) {
 		t.Errorf("nil tunnels must encode as {}: %s", got)
 	}

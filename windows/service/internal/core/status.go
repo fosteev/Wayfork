@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -758,6 +759,10 @@ type TrafficSnapshot struct {
 	Interval  float64                    `json:"interval"`
 	Tunnels   map[string]TrafficCounters `json:"tunnels"`
 	Direct    TrafficCounters            `json:"direct"`
+	// F24: rates by matched user rule UUID. Nil means an older service without this
+	// capability (omitted on the wire so UI shows "—"); an empty non-nil map encodes
+	// as "{}" so UI shows "0 B/s".
+	Rules map[string]TrafficCounters `json:"rules,omitempty"`
 	// F14: latency probes by tunnel id; only tunnels the prober has looked at.
 	Latency map[string]LatencySample `json:"latency"`
 	// F15: hosts that took the default route, newest first, at most RecentHostCapacity.
@@ -779,7 +784,16 @@ func (s TrafficSnapshot) CountersForTunnel(id string) TrafficCounters {
 	return s.Tunnels[id]
 }
 
-// MarshalJSON emits a traffic snapshot with non-null collections; the F14–F19 fields are
+// CountersForRule returns counters for a matched user rule UUID, or ok=false when the
+// snapshot came from an older service without per-rule traffic (Rules == nil).
+func (s TrafficSnapshot) CountersForRule(id string) (TrafficCounters, bool) {
+	if s.Rules == nil {
+		return TrafficCounters{}, false
+	}
+	return s.Rules[strings.ToLower(id)], true
+}
+
+// MarshalJSON emits a traffic snapshot with non-null collections; the F14–F24 fields are
 // optional on the wire and absent (or null) in a payload from a build that predates them.
 func (s TrafficSnapshot) MarshalJSON() ([]byte, error) {
 	object := map[string]any{
@@ -790,6 +804,9 @@ func (s TrafficSnapshot) MarshalJSON() ([]byte, error) {
 		"groups":      nonNilMap(s.Groups),
 		"failedHosts": nonNilSlice(s.FailedHosts),
 		"exits":       nonNilMap(s.Exits),
+	}
+	if s.Rules != nil {
+		object["rules"] = s.Rules
 	}
 	if s.BlockedToday != nil {
 		object["blockedToday"] = *s.BlockedToday
@@ -804,6 +821,7 @@ func (s *TrafficSnapshot) UnmarshalJSON(data []byte) error {
 		Interval     float64                    `json:"interval"`
 		Tunnels      map[string]TrafficCounters `json:"tunnels"`
 		Direct       TrafficCounters            `json:"direct"`
+		Rules        map[string]TrafficCounters `json:"rules"`
 		Latency      map[string]LatencySample   `json:"latency"`
 		RecentHosts  []RecentHost               `json:"recentHosts"`
 		Groups       map[string]GroupState      `json:"groups"`
@@ -816,7 +834,7 @@ func (s *TrafficSnapshot) UnmarshalJSON(data []byte) error {
 	}
 	*s = TrafficSnapshot{
 		SampledAt: wire.SampledAt, Interval: wire.Interval, Tunnels: nonNilMap(wire.Tunnels),
-		Direct: wire.Direct, Latency: nonNilMap(wire.Latency),
+		Direct: wire.Direct, Rules: wire.Rules, Latency: nonNilMap(wire.Latency),
 		RecentHosts: nonNilSlice(wire.RecentHosts), Groups: nonNilMap(wire.Groups),
 		BlockedToday: wire.BlockedToday, FailedHosts: nonNilSlice(wire.FailedHosts),
 		Exits: nonNilMap(wire.Exits),

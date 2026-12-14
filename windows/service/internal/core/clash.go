@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -128,6 +129,32 @@ type ClashConnection struct {
 	RulePayload string
 	// When the connection was opened; the zero time when missing or unparsable.
 	Start time.Time
+}
+
+// RuleID extracts the matched F24 user rule UUID from sing-box's route description.
+// Only the exact generated per-row route shape is accepted; legacy, built-in, final
+// and unfamiliar routes have no attributable user rule.
+func (c ClashConnection) RuleID() (string, bool) {
+	if c.Rule == "" {
+		return "", false
+	}
+	parts := strings.Split(c.Rule, " => ")
+	if len(parts) != 2 || !strings.HasPrefix(parts[1], "route(") || !strings.HasSuffix(parts[1], ")") {
+		return "", false
+	}
+	conditions := strings.Split(parts[0], " ")
+	if len(conditions) > 0 && (conditions[0] == "network=tcp" || conditions[0] == "network=udp") {
+		conditions = conditions[1:]
+	}
+	const prefix = "rule_set=rules-r-"
+	if len(conditions) != 1 || !strings.HasPrefix(conditions[0], prefix) {
+		return "", false
+	}
+	id := strings.ToLower(strings.TrimPrefix(conditions[0], prefix))
+	if !IsTunnelID(id) {
+		return "", false
+	}
+	return id, true
 }
 
 // ClashConnections is the decoded `GET /connections` reply.

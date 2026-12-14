@@ -1,0 +1,3053 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Wayfork · Rules UI Directions Prototype</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page-bg: #eef0f3;
+  --page-fg: #181a1f;
+  --page-fg2: #5b616e;
+  --page-border: rgba(0, 0, 0, 0.09);
+  --page-surface: #ffffff;
+  --page-accent: #0066ff;
+  --stage-bg: #d9dde3;
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    --page-bg: #141518;
+    --page-fg: #eceef2;
+    --page-fg2: #949aa6;
+    --page-border: rgba(255, 255, 255, 0.09);
+    --page-surface: #1e2025;
+    --page-accent: #4c8dff;
+    --stage-bg: #0e0f12;
+  }
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+  --page-bg: #141518;
+  --page-fg: #eceef2;
+  --page-fg2: #949aa6;
+  --page-border: rgba(255, 255, 255, 0.09);
+  --page-surface: #1e2025;
+  --page-accent: #4c8dff;
+  --stage-bg: #0e0f12;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+
+/* Native macOS window tokens — strictly scoped to .win-theme */
+.win-theme {
+  color-scheme: light;
+  --win: #f2f2f5;
+  --side: #e7e7ec;
+  --rail: #ececf0;
+  --surface: #ffffff;
+  --surface-sub: #f7f7f9;
+  --surface-hover: rgba(0, 0, 0, 0.04);
+  --surface-sel: rgba(0, 102, 255, 0.11);
+  --fg: rgba(0, 0, 0, 0.88);
+  --fg2: rgba(0, 0, 0, 0.54);
+  --fg3: rgba(0, 0, 0, 0.34);
+  --sep: rgba(0, 0, 0, 0.08);
+  --line: rgba(0, 0, 0, 0.14);
+  --field: #ffffff;
+  --field-b: rgba(0, 0, 0, 0.16);
+  --btn: #ffffff;
+  --btn-sh: 0 0 0 0.5px rgba(0, 0, 0, 0.16), 0 0.5px 1px rgba(0, 0, 0, 0.12);
+  --acc: #0066ff;
+  --acc-soft: rgba(0, 102, 255, 0.11);
+  --acc-ink: #0055d4;
+  --ok: #28b94c;
+  --ok-ink: #1a7f37;
+  --ok-soft: rgba(40, 185, 76, 0.12);
+  --warn: #f59e0b;
+  --warn-ink: #a16207;
+  --warn-soft: rgba(245, 158, 11, 0.14);
+  --bad: #ef4444;
+  --bad-ink: #c81e1e;
+  --bad-soft: rgba(239, 68, 68, 0.12);
+  --dim: #8e8e93;
+  --win-sh: 0 22px 54px rgba(0, 0, 0, 0.2), 0 0 0 0.5px rgba(0, 0, 0, 0.16);
+  --menu-bg: rgba(252, 252, 253, 0.96);
+  --menu-sh: 0 12px 32px rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.16);
+  --toast-bg: #1e2024;
+  --toast-fg: #f5f6f8;
+  color: var(--fg);
+}
+
+.win-theme[data-appearance="dark"] {
+  color-scheme: dark;
+  --win: #1e1e21;
+  --side: #252529;
+  --rail: #232327;
+  --surface: #28282c;
+  --surface-sub: #232327;
+  --surface-hover: rgba(255, 255, 255, 0.05);
+  --surface-sel: rgba(59, 130, 246, 0.2);
+  --fg: rgba(255, 255, 255, 0.91);
+  --fg2: rgba(255, 255, 255, 0.56);
+  --fg3: rgba(255, 255, 255, 0.34);
+  --sep: rgba(255, 255, 255, 0.085);
+  --line: rgba(255, 255, 255, 0.15);
+  --field: rgba(255, 255, 255, 0.06);
+  --field-b: rgba(255, 255, 255, 0.14);
+  --btn: rgba(255, 255, 255, 0.09);
+  --btn-sh: 0 0 0 0.5px rgba(255, 255, 255, 0.12), inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
+  --acc: #3b82f6;
+  --acc-soft: rgba(59, 130, 246, 0.18);
+  --acc-ink: #7bb0ff;
+  --ok: #30d158;
+  --ok-ink: #4ade80;
+  --ok-soft: rgba(48, 209, 88, 0.14);
+  --warn: #f59e0b;
+  --warn-ink: #fbbf24;
+  --warn-soft: rgba(245, 158, 11, 0.16);
+  --bad: #ff453a;
+  --bad-ink: #ff7b72;
+  --bad-soft: rgba(255, 69, 58, 0.16);
+  --dim: #8e8e93;
+  --win-sh: 0 26px 64px rgba(0, 0, 0, 0.62), 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+  --menu-bg: rgba(42, 42, 46, 0.97);
+  --menu-sh: 0 14px 36px rgba(0, 0, 0, 0.55), 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+  --toast-bg: #34363c;
+  --toast-fg: #ffffff;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  font: 13px/1.4 var(--font-ui);
+  background: var(--page-bg);
+  color: var(--page-fg);
+  -webkit-font-smoothing: antialiased;
+  min-block-size: 100dvb;
+  display: flex;
+  flex-direction: column;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--acc, var(--page-accent)); outline-offset: 2px; }
+
+/* ---- Studio top bar ---- */
+.studio-bar {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 40;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 9px 20px;
+  background: var(--page-surface);
+  border-block-end: 1px solid var(--page-border);
+}
+
+.studio-brand {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-inline-end: auto;
+}
+.studio-brand strong { font-size: 13.5px; font-weight: 650; letter-spacing: -0.01em; white-space: nowrap; }
+.studio-brand span { font-size: 11.5px; color: var(--page-fg2); white-space: nowrap; }
+
+.dir-tabs {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  overflow-x: auto;
+}
+.dir-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--page-fg2);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex: none;
+}
+.dir-tab:hover { background: rgba(128, 128, 128, 0.09); color: var(--page-fg); }
+.dir-tab .key {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 18px;
+  block-size: 18px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(128, 128, 128, 0.12);
+  color: var(--page-fg2);
+}
+.dir-tab[aria-selected="true"] {
+  color: var(--page-fg);
+  background: rgba(0, 102, 255, 0.08);
+}
+.dir-tab[aria-selected="true"] .key {
+  background: var(--page-accent);
+  color: #fff;
+}
+.dir-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 10px 0;
+  border-block-end: 2px solid var(--page-accent);
+}
+
+.studio-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.seg-pill {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 7px;
+  background: rgba(128, 128, 128, 0.13);
+  gap: 2px;
+}
+.seg-pill button {
+  border: 0;
+  background: transparent;
+  padding: 4px 10px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--page-fg2);
+}
+.seg-pill button[aria-pressed="true"] {
+  background: var(--page-surface);
+  color: var(--page-fg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+
+/* ---- Stage & brief ---- */
+.stage-wrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 20px 24px;
+}
+
+.dir-brief {
+  inline-size: 100%;
+  max-inline-size: 1060px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 14px;
+  padding: 11px 16px;
+  background: var(--page-surface);
+  border: 1px solid var(--page-border);
+  border-radius: 10px;
+}
+.dir-brief h1 {
+  margin: 0 0 3px;
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.dir-brief p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--page-fg2);
+  line-height: 1.42;
+}
+.brief-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11.5px;
+  color: var(--page-fg2);
+  border-inline-start: 1px solid var(--page-border);
+  padding-inline-start: 14px;
+}
+.brief-meta b { color: var(--page-fg); font-weight: 600; }
+
+.stage {
+  inline-size: 100%;
+  display: flex;
+  justify-content: center;
+  overflow-x: auto;
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--stage-bg);
+}
+
+/* ---- macOS Settings Window Shell ---- */
+.mac-window {
+  inline-size: var(--win-width, 980px);
+  block-size: 590px;
+  flex: none;
+  background: var(--win);
+  border-radius: 12px;
+  box-shadow: var(--win-sh);
+  display: flex;
+  flex-direction: column;
+  overflow: clip;
+  position: relative;
+}
+
+.titlebar {
+  block-size: 32px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding-inline: 14px;
+  position: relative;
+  border-block-end: 1px solid var(--sep);
+  background: var(--win);
+}
+.traffic-lights { display: flex; gap: 8px; }
+.traffic-lights span {
+  inline-size: 12px;
+  block-size: 12px;
+  border-radius: 50%;
+  display: block;
+}
+.traffic-lights .tl-r { background: #ff5f57; }
+.traffic-lights .tl-y { background: #febc2e; }
+.traffic-lights .tl-g { background: #28c840; }
+.window-title {
+  position: absolute;
+  inset-inline: 0;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+  pointer-events: none;
+}
+
+.win-body {
+  flex: 1;
+  min-block-size: 0;
+  display: flex;
+}
+
+.app-sidebar {
+  inline-size: 152px;
+  flex: none;
+  background: var(--side);
+  border-inline-end: 1px solid var(--sep);
+  padding: 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  block-size: 30px;
+  padding-inline: 9px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--fg);
+  user-select: none;
+}
+.nav-item svg {
+  inline-size: 16px;
+  block-size: 16px;
+  flex: none;
+  color: var(--fg2);
+}
+.nav-item.active {
+  background: var(--surface-hover);
+  font-weight: 500;
+}
+.nav-item.active svg { color: var(--acc); }
+.nav-foot {
+  margin-block-start: auto;
+  padding: 8px 9px 4px;
+  border-block-start: 1px solid var(--sep);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  color: var(--fg2);
+}
+
+.win-main {
+  flex: 1;
+  min-inline-size: 0;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+/* ---- Shared Native macOS Primitives ---- */
+.mono { font-family: var(--font-mono); }
+.num { font-variant-numeric: tabular-nums; }
+.muted { color: var(--fg2); }
+.faint { color: var(--fg3); }
+
+.dot {
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+}
+.dot.ok { background: var(--ok); }
+.dot.bad { background: var(--bad); }
+.dot.warn { background: var(--warn); }
+.dot.direct { box-shadow: inset 0 0 0 1.4px var(--fg2); background: transparent; }
+.dot.group { border-radius: 2px; background: var(--acc); }
+
+.list-dot {
+  inline-size: 9px;
+  block-size: 9px;
+  border-radius: 3px;
+  flex: none;
+  display: inline-block;
+}
+.list-badge {
+  inline-size: 20px;
+  block-size: 20px;
+  border-radius: 5px;
+  display: inline-grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  flex: none;
+}
+.list-badge.sm { inline-size: 16px; block-size: 16px; border-radius: 4px; font-size: 9.5px; }
+
+.mac-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  block-size: 24px;
+  padding-inline: 10px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--btn);
+  box-shadow: var(--btn-sh);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--fg);
+  white-space: nowrap;
+  flex: none;
+}
+.mac-btn:hover { filter: brightness(0.97); }
+.mac-btn.primary {
+  background: var(--acc);
+  color: #fff;
+  box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.2);
+}
+.mac-btn.ghost {
+  background: transparent;
+  box-shadow: none;
+  color: var(--fg2);
+  padding-inline: 6px;
+}
+.mac-btn.ghost:hover { background: var(--surface-hover); color: var(--fg); filter: none; }
+.mac-btn.icon-only { inline-size: 24px; padding: 0; }
+.mac-btn.active-tint {
+  background: var(--acc-soft);
+  color: var(--acc-ink);
+  box-shadow: none;
+}
+
+.mac-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  block-size: 24px;
+  padding-inline: 8px;
+  border-radius: 6px;
+  background: var(--field);
+  border: 1px solid var(--field-b);
+  min-inline-size: 0;
+}
+.mac-search:focus-within {
+  border-color: var(--acc);
+  box-shadow: 0 0 0 2.5px var(--acc-soft);
+}
+.mac-search svg { inline-size: 13px; block-size: 13px; color: var(--fg3); flex: none; }
+.mac-search input {
+  border: 0;
+  background: transparent;
+  outline: none;
+  inline-size: 100%;
+  min-inline-size: 0;
+  font-size: 12px;
+}
+.mac-search input::placeholder { color: var(--fg3); }
+.mac-search .clear-btn {
+  border: 0;
+  background: transparent;
+  color: var(--fg3);
+  padding: 0 2px;
+  font-size: 13px;
+  line-height: 1;
+}
+.mac-search .clear-btn:hover { color: var(--fg); }
+
+.mac-switch {
+  appearance: none;
+  inline-size: 26px;
+  block-size: 15px;
+  border-radius: 999px;
+  background: rgba(128, 128, 128, 0.32);
+  position: relative;
+  margin: 0;
+  flex: none;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+.mac-switch::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 1.5px;
+  inset-inline-start: 1.5px;
+  inline-size: 12px;
+  block-size: 12px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+  transition: transform 0.14s ease;
+}
+.mac-switch:checked { background: var(--acc); }
+.mac-switch:checked::before { transform: translateX(11px); }
+
+.mac-cb {
+  appearance: none;
+  inline-size: 14px;
+  block-size: 14px;
+  border-radius: 3.5px;
+  border: 1px solid var(--line);
+  background: var(--field);
+  margin: 0;
+  display: grid;
+  place-items: center;
+  flex: none;
+  cursor: pointer;
+}
+.mac-cb:checked {
+  background: var(--acc);
+  border-color: var(--acc);
+}
+.mac-cb:checked::after {
+  content: "";
+  inline-size: 7px;
+  block-size: 4px;
+  border-inline-start: 1.8px solid #fff;
+  border-block-end: 1.8px solid #fff;
+  transform: rotate(-45deg) translate(0.5px, -0.5px);
+}
+
+/* Route selector button */
+.route-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  block-size: 24px;
+  padding: 0 7px 0 8px;
+  border: 1px solid var(--sep);
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--fg);
+  max-inline-size: 100%;
+  white-space: nowrap;
+  flex: none;
+}
+.route-btn:hover { background: var(--surface-hover); border-color: var(--line); }
+.route-btn .route-name { overflow: hidden; text-overflow: ellipsis; }
+.route-btn .route-sub { font-size: 11px; font-weight: 400; color: var(--fg2); }
+.route-btn .chev { inline-size: 11px; block-size: 11px; color: var(--fg3); margin-inline-start: auto; flex: none; }
+.route-btn.is-bad { border-color: rgba(239, 68, 68, 0.35); background: var(--bad-soft); }
+.route-btn.is-bad .route-name { color: var(--bad-ink); }
+
+/* Quiet pill tags */
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  block-size: 18px;
+  padding-inline: 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  background: var(--surface-hover);
+  color: var(--fg2);
+}
+.tag.pin {
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--fg);
+}
+.tag.warn { background: var(--warn-soft); color: var(--warn-ink); }
+.tag.bad { background: var(--bad-soft); color: var(--bad-ink); }
+.tag.ok { background: var(--ok-soft); color: var(--ok-ink); }
+.tag.acc { background: var(--acc-soft); color: var(--acc-ink); }
+
+/* Ghost inline select (replaces boxed dropdown picket fence) */
+.ghost-select {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 5px;
+  padding: 2px 18px 2px 6px;
+  margin-inline-start: -6px;
+  font-size: 11.5px;
+  color: var(--fg2);
+  cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--fg3) 50%), linear-gradient(135deg, var(--fg3) 50%, transparent 50%);
+  background-position: right 6px center, right 2.5px center;
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+  inline-size: auto;
+  max-inline-size: 100%;
+}
+.ghost-select:hover, .ghost-select:focus-visible {
+  background-color: var(--surface-hover);
+  border-color: var(--sep);
+  color: var(--fg);
+}
+.ghost-select.is-narrow { color: var(--fg); font-weight: 500; }
+
+/* Single-line traffic readout */
+.rate-inline {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 7px;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.rate-inline .dn { color: var(--fg); font-weight: 500; }
+.rate-inline .up { color: var(--fg2); font-size: 10.5px; }
+.rate-inline .arr { color: var(--fg3); margin-inline-end: 1px; font-weight: 400; }
+.rate-inline.idle { color: var(--fg3); }
+
+/* App icon chip */
+.app-glyph {
+  inline-size: 17px;
+  block-size: 17px;
+  border-radius: 4px;
+  display: inline-grid;
+  place-items: center;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #fff;
+  flex: none;
+}
+
+/* Inline floating exit menu */
+.popup-menu {
+  position: absolute;
+  z-index: 60;
+  inline-size: 256px;
+  background: var(--menu-bg);
+  backdrop-filter: blur(18px);
+  border-radius: 9px;
+  box-shadow: var(--menu-sh);
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.popup-menu[hidden] { display: none; }
+.pm-head {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--fg3);
+  padding: 5px 8px 2px;
+}
+.pm-sep { block-size: 1px; background: var(--sep); margin: 4px 6px; }
+.pm-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  background: transparent;
+  inline-size: 100%;
+  text-align: start;
+  padding: 5px 8px;
+  border-radius: 5px;
+  font-size: 12px;
+  color: var(--fg);
+}
+.pm-item:hover { background: var(--acc); color: #fff; }
+.pm-item:hover .pm-sub { color: rgba(255, 255, 255, 0.82); }
+.pm-item .ck { inline-size: 12px; font-weight: 700; flex: none; }
+.pm-item .pm-sub { margin-inline-start: auto; font-size: 11px; color: var(--fg2); font-variant-numeric: tabular-nums; }
+.pm-item.is-offline { color: var(--fg2); }
+
+/* Undo toast inside window */
+.undo-toast {
+  position: absolute;
+  inset-block-end: 14px;
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 12px 7px 14px;
+  border-radius: 8px;
+  background: var(--toast-bg);
+  color: var(--toast-fg);
+  font-size: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  white-space: nowrap;
+}
+.undo-toast[hidden] { display: none; }
+.undo-toast button {
+  border: 0;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  padding: 3px 9px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.undo-toast button:hover { background: rgba(255, 255, 255, 0.22); }
+
+/* Recent popover drawer inside window */
+.recent-popover {
+  position: absolute;
+  inset-block-start: 46px;
+  inset-inline-end: 16px;
+  z-index: 55;
+  inline-size: 368px;
+  background: var(--menu-bg);
+  backdrop-filter: blur(18px);
+  border-radius: 10px;
+  box-shadow: var(--menu-sh);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.recent-popover[hidden] { display: none; }
+.rp-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 600; }
+.rp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 4px;
+  border-block-start: 1px solid var(--sep);
+  font-size: 12px;
+}
+.rp-host { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* =====================================================================
+   DIRECTION A: SPLIT WORKSPACE (Master–Detail)
+   ===================================================================== */
+.dir-a {
+  flex: 1;
+  min-block-size: 0;
+  display: flex;
+}
+
+.a-rail {
+  inline-size: 242px;
+  flex: none;
+  background: var(--rail);
+  border-inline-end: 1px solid var(--sep);
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+.a-rail-top {
+  padding: 10px 10px 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-block-end: 1px solid var(--sep);
+}
+.a-rail-scroll {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 8px 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.a-section-lbl {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg3);
+}
+.a-list-item {
+  inline-size: 100%;
+  border: 0;
+  background: transparent;
+  text-align: start;
+  padding: 7px 8px;
+  border-radius: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--fg);
+}
+.a-list-item:hover { background: var(--surface-hover); }
+.a-list-item[aria-current="true"] {
+  background: var(--surface);
+  box-shadow: 0 0 0 0.5px var(--line), 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+.a-list-item.is-paused { opacity: 0.55; }
+.a-li-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-inline-size: 0;
+}
+.a-li-order {
+  inline-size: 15px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--fg3);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  flex: none;
+}
+.a-li-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-inline-size: 0;
+}
+.a-li-meta {
+  font-size: 11px;
+  color: var(--fg2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.a-li-sub {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-inline-start: 22px;
+  font-size: 11px;
+  color: var(--fg2);
+  min-inline-size: 0;
+}
+.a-li-sub .exit-txt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.a-li-sub.is-bad { color: var(--bad-ink); }
+
+.a-rail-fallback {
+  flex: none;
+  padding: 9px 10px 10px;
+  border-block-start: 1px solid var(--sep);
+  background: var(--surface-sub);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.a-fb-lbl {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--fg2);
+}
+.a-fb-lbl strong { color: var(--fg); font-weight: 600; font-size: 12px; }
+
+.a-detail {
+  flex: 1;
+  min-inline-size: 0;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+}
+.a-detail-head {
+  padding: 13px 18px 11px;
+  border-block-end: 1px solid var(--sep);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+.a-dh-title {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-inline-size: 0;
+  margin-inline-end: auto;
+}
+.a-dh-title h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.a-dh-sub { font-size: 11.5px; color: var(--fg2); }
+
+.a-banner {
+  padding: 7px 18px;
+  font-size: 11.5px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-block-end: 1px solid var(--sep);
+  flex: none;
+}
+.a-banner.bad { background: var(--bad-soft); color: var(--bad-ink); }
+.a-banner.muted-bg { background: var(--surface-sub); color: var(--fg2); }
+
+.a-cols, .a-row {
+  display: grid;
+  grid-template-columns: 22px minmax(160px, 1fr) 128px 104px;
+  align-items: center;
+  gap: 10px;
+  padding-inline: 18px;
+}
+.a-cols {
+  block-size: 26px;
+  border-block-end: 1px solid var(--sep);
+  background: var(--surface-sub);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--fg2);
+  flex: none;
+}
+.a-cols .r { text-align: end; }
+.a-rows {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.a-row {
+  min-block-size: 36px;
+  padding-block: 5px;
+  border-block-end: 1px solid var(--sep);
+}
+.a-row:hover { background: var(--surface-hover); }
+.a-row.is-disabled { opacity: 0.48; }
+.a-pat-cell {
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.a-pat-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-inline-size: 0;
+}
+.a-pat-txt {
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.a-pat-sub {
+  font-size: 11px;
+  color: var(--fg2);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.a-traits {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+.a-addbar {
+  flex: none;
+  padding: 9px 18px;
+  border-block-start: 1px solid var(--sep);
+  background: var(--surface-sub);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.a-addbar input {
+  flex: 1;
+  min-inline-size: 0;
+  block-size: 26px;
+  padding-inline: 9px;
+  border: 1px solid var(--field-b);
+  border-radius: 6px;
+  background: var(--field);
+  font-size: 12px;
+}
+.a-addbar input:focus {
+  outline: none;
+  border-color: var(--acc);
+  box-shadow: 0 0 0 2.5px var(--acc-soft);
+}
+
+/* Trace verdict card */
+.verdict-box {
+  margin: 12px 18px 8px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--acc-soft);
+  border: 1px solid rgba(0, 102, 255, 0.2);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+.verdict-box.is-direct {
+  background: var(--ok-soft);
+  border-color: rgba(40, 185, 76, 0.25);
+}
+.verdict-box strong { font-weight: 650; }
+
+/* =====================================================================
+   DIRECTION B: ROUTING PIPELINE (Packet Evaluation Flow)
+   ===================================================================== */
+.dir-b {
+  flex: 1;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--win);
+}
+.b-topbar {
+  padding: 12px 20px 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-block-end: 1px solid var(--sep);
+  flex: none;
+}
+.b-topbar h2 {
+  margin: 0 auto 0 0;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.b-scroll {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 14px 20px 24px;
+}
+
+.b-trace-strip {
+  margin-block-end: 14px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--acc);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.pipeline {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pipe-stage {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  gap: 10px;
+  align-items: stretch;
+}
+.pipe-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+}
+.pipe-node {
+  margin-block-start: 10px;
+  inline-size: 22px;
+  block-size: 22px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: var(--surface);
+  border: 1.5px solid var(--line);
+  color: var(--fg2);
+  position: relative;
+  z-index: 2;
+  flex: none;
+}
+.pipe-stage.is-direct .pipe-node {
+  border-color: var(--ok);
+  color: var(--ok-ink);
+  background: var(--ok-soft);
+}
+.pipe-stage.is-fallback .pipe-node {
+  border-style: dashed;
+  color: var(--fg2);
+}
+.pipe-stage.trace-win .pipe-node {
+  background: var(--acc);
+  border-color: var(--acc);
+  color: #fff;
+}
+.pipe-stage.trace-dim { opacity: 0.42; }
+.pipe-line {
+  flex: 1;
+  inline-size: 1.5px;
+  background: var(--line);
+  margin-block: 3px -12px;
+}
+.pipe-stage.is-fallback .pipe-line { display: none; }
+
+.pipe-card {
+  background: var(--surface);
+  border: 1px solid var(--sep);
+  border-radius: 8px;
+  overflow: clip;
+  min-inline-size: 0;
+}
+.pipe-stage.trace-win .pipe-card {
+  border-color: var(--acc);
+  box-shadow: 0 0 0 2px var(--acc-soft);
+}
+.pipe-stage.is-paused .pipe-card { opacity: 0.58; }
+
+.pipe-eyebrow {
+  padding: 5px 12px;
+  font-size: 11px;
+  color: var(--fg2);
+  background: var(--surface-sub);
+  border-block-end: 1px solid var(--sep);
+  display: flex;
+  justify-content: space-between;
+}
+
+.pipe-head {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 168px 78px 28px;
+  align-items: center;
+  gap: 10px;
+  min-block-size: 42px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.pipe-head:hover { background: var(--surface-hover); }
+.pipe-chevr {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--fg3);
+  display: grid;
+  place-items: center;
+  transition: transform 0.12s ease;
+}
+.pipe-card.is-open .pipe-chevr { transform: rotate(90deg); color: var(--fg); }
+
+.pipe-id {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+.pipe-id strong { font-size: 13px; font-weight: 600; white-space: nowrap; }
+.pipe-preview {
+  font-size: 11.5px;
+  color: var(--fg2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-inline-size: 0;
+}
+.pipe-preview.bad { color: var(--bad-ink); }
+
+.pipe-table-head, .pipe-row {
+  display: grid;
+  grid-template-columns: 22px minmax(140px, 1fr) 114px 86px 108px;
+  align-items: center;
+  gap: 10px;
+  padding-inline: 14px 12px;
+}
+.pipe-table-head {
+  block-size: 24px;
+  background: var(--surface-sub);
+  border-block: 1px solid var(--sep);
+  font-size: 11px;
+  color: var(--fg2);
+}
+.pipe-table-head .r { text-align: end; }
+.pipe-row {
+  min-block-size: 34px;
+  padding-block: 4px;
+  border-block-end: 1px solid var(--sep);
+  font-size: 12px;
+}
+.pipe-row:hover { background: var(--surface-hover); }
+.pipe-row.trace-hit { background: var(--acc-soft); }
+.pipe-row.is-disabled { opacity: 0.48; }
+
+.pipe-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  background: var(--surface-sub);
+}
+.pipe-add input {
+  flex: 1;
+  block-size: 24px;
+  padding-inline: 8px;
+  border: 1px solid var(--field-b);
+  border-radius: 5px;
+  background: var(--field);
+  font-size: 12px;
+}
+
+.pipe-fallback-card {
+  background: var(--surface-sub);
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* =====================================================================
+   DIRECTION C: FLAT TABLE + RIGHT INSPECTOR (Little Snitch / Linear)
+   ===================================================================== */
+.dir-c {
+  flex: 1;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+}
+.c-topbar {
+  padding: 11px 16px 9px;
+  border-block-end: 1px solid var(--sep);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  background: var(--win);
+}
+.c-topbar h2 { margin: 0 auto 0 0; font-size: 17px; font-weight: 700; letter-spacing: -0.015em; }
+
+.c-filterbar {
+  padding: 7px 16px;
+  border-block-end: 1px solid var(--sep);
+  background: var(--surface-sub);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  flex: none;
+}
+.c-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  block-size: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--sep);
+  background: var(--surface);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--fg2);
+  white-space: nowrap;
+  flex: none;
+}
+.c-chip:hover { border-color: var(--line); color: var(--fg); }
+.c-chip[aria-pressed="true"] {
+  background: var(--acc-soft);
+  border-color: rgba(0, 102, 255, 0.35);
+  color: var(--acc-ink);
+}
+.c-chip-sep { inline-size: 1px; block-size: 16px; background: var(--sep); margin-inline: 2px; flex: none; }
+
+.c-workspace {
+  flex: 1;
+  min-block-size: 0;
+  display: flex;
+}
+.c-table-pane {
+  flex: 1;
+  min-inline-size: 0;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+}
+.c-cols, .c-row {
+  display: grid;
+  grid-template-columns: 22px minmax(150px, 1fr) 128px 94px;
+  align-items: center;
+  gap: 10px;
+  padding-inline: 16px;
+}
+.c-cols {
+  block-size: 26px;
+  border-block-end: 1px solid var(--sep);
+  background: var(--surface-sub);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--fg2);
+  flex: none;
+}
+.c-cols .r { text-align: end; }
+.c-rows {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.c-group-bar {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 32px;
+  padding: 4px 16px;
+  background: var(--rail);
+  border-block-end: 1px solid var(--sep);
+  font-size: 12px;
+}
+.c-group-bar strong { font-weight: 650; }
+.c-group-bar .c-order {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--fg3);
+  font-variant-numeric: tabular-nums;
+}
+.c-row {
+  block-size: 33px;
+  border-block-end: 1px solid var(--sep);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.c-row:hover { background: var(--surface-hover); }
+.c-row.is-selected { background: var(--surface-sel); }
+.c-row.is-disabled { opacity: 0.45; }
+.c-tags {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+}
+
+.c-fallback-foot {
+  flex: none;
+  padding: 8px 16px;
+  border-block-start: 1px solid var(--sep);
+  background: var(--surface-sub);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.c-inspector {
+  inline-size: 256px;
+  flex: none;
+  border-inline-start: 1px solid var(--sep);
+  background: var(--rail);
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  overflow-y: auto;
+  padding: 12px 13px;
+  gap: 9px;
+}
+.insp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.insp-head strong { font-size: 13px; font-weight: 650; }
+.insp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.insp-field label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--fg2);
+}
+.insp-field input, .insp-field select, .insp-field textarea {
+  inline-size: 100%;
+  border: 1px solid var(--field-b);
+  border-radius: 6px;
+  background: var(--surface);
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.insp-field textarea { resize: vertical; min-block-size: 40px; line-height: 1.35; }
+.insp-stat {
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--surface);
+  border: 1px solid var(--sep);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11.5px;
+}
+.insp-stat-row { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+.insp-warn {
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+.insp-foot {
+  margin-block-start: auto;
+  padding-block-start: 10px;
+  border-block-start: 1px solid var(--sep);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+/* =====================================================================
+   DIRECTION D: REFINED STACK + BY PRIORITY / BY EXIT
+   ===================================================================== */
+.dir-d {
+  flex: 1;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--win);
+}
+.d-topbar {
+  padding: 12px 20px 10px;
+  border-block-end: 1px solid var(--sep);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+.d-topbar h2 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.02em; }
+.d-seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 6px;
+  background: rgba(128, 128, 128, 0.14);
+  gap: 2px;
+  margin-inline-end: auto;
+}
+.d-seg button {
+  border: 0;
+  background: transparent;
+  padding: 3px 10px;
+  border-radius: 4.5px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--fg2);
+}
+.d-seg button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 0.5px 2px rgba(0, 0, 0, 0.16);
+}
+
+.d-scroll {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 12px 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.d-group-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-block-end: 6px;
+  padding-inline: 2px;
+  font-size: 11.5px;
+  color: var(--fg2);
+}
+.d-group-heading strong { font-weight: 600; color: var(--fg); font-size: 12px; }
+
+.d-stack { display: flex; flex-direction: column; gap: 7px; }
+.d-card {
+  background: var(--surface);
+  border: 1px solid var(--sep);
+  border-radius: 8px;
+  overflow: clip;
+}
+.d-card.is-paused { opacity: 0.56; }
+.d-card-head {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) 168px 80px 28px 22px;
+  align-items: center;
+  gap: 10px;
+  min-block-size: 40px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.d-card-head:hover { background: var(--surface-hover); }
+.d-card.is-open .d-card-head {
+  background: var(--surface-sub);
+  border-block-end: 1px solid var(--sep);
+}
+.d-card-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+.d-card-name strong { font-size: 13px; font-weight: 600; white-space: nowrap; }
+.d-card-count {
+  font-size: 11px;
+  color: var(--fg3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.d-card-preview {
+  font-size: 11.5px;
+  color: var(--fg2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-inline-size: 0;
+}
+
+.d-cols, .d-row {
+  display: grid;
+  grid-template-columns: 22px minmax(150px, 1fr) 118px 86px 116px;
+  align-items: center;
+  gap: 10px;
+  padding-inline: 14px 12px;
+}
+.d-cols {
+  block-size: 24px;
+  font-size: 11px;
+  color: var(--fg3);
+  border-block-end: 1px solid var(--sep);
+  background: var(--surface-sub);
+}
+.d-cols .r { text-align: end; }
+.d-row {
+  min-block-size: 33px;
+  padding-block: 4px;
+  border-block-end: 1px solid var(--sep);
+  font-size: 12px;
+}
+.d-row:hover { background: var(--surface-hover); }
+.d-row.is-disabled { opacity: 0.48; }
+
+.d-rate-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.micro-meter {
+  inline-size: 36px;
+  block-size: 4px;
+  border-radius: 2px;
+  background: var(--sep);
+  overflow: hidden;
+  flex: none;
+}
+.micro-meter i {
+  display: block;
+  block-size: 100%;
+  background: var(--ok);
+  opacity: 0.72;
+  border-radius: 2px;
+}
+
+/* By-exit grid inside Direction D */
+.exit-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.exit-bucket {
+  background: var(--surface);
+  border: 1px solid var(--sep);
+  border-radius: 8px;
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.exit-bucket.is-bad { border-color: rgba(239, 68, 68, 0.35); }
+.eb-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+}
+.eb-head strong { font-weight: 650; }
+.eb-head .lat { margin-inline-start: auto; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.eb-lists {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.eb-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface-sub);
+  border: 1px solid var(--sep);
+  font-size: 12px;
+}
+
+@media (max-width: 900px) {
+  .dir-brief { grid-template-columns: 1fr; }
+  .brief-meta { border-inline-start: 0; padding-inline-start: 0; border-block-start: 1px solid var(--page-border); padding-block-start: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="ic-tunnels" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="18.5" cy="17" r="2.2" fill="currentColor"/></symbol>
+  <symbol id="ic-rules" viewBox="0 0 24 24"><path d="M4 6h5M13 6h7M4 12h11M19 12h1M4 18h3M11 18h9" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="11" cy="6" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="17" cy="12" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="18" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+  <symbol id="ic-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+  <symbol id="ic-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16.2 16.2L20.5 20.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="ic-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/></symbol>
+  <symbol id="ic-chev-r" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="ic-chev-ud" viewBox="0 0 24 24"><path d="M8 9.5l4-4 4 4M8 14.5l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="ic-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7.5v4.8l3.2 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="ic-dots" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="18" cy="12" r="1.6" fill="currentColor"/></symbol>
+  <symbol id="ic-pin" viewBox="0 0 24 24"><path d="M12 16v5M8.5 4h7l-1 5.5 2.5 3.5H7l2.5-3.5z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="ic-direct" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+
+<header class="studio-bar">
+  <div class="studio-brand">
+    <strong>Wayfork · Rules</strong>
+    <span>keys 1–4</span>
+  </div>
+
+  <div class="dir-tabs" role="tablist" aria-label="Design directions">
+    <button type="button" class="dir-tab" role="tab" id="tab-a" data-dir="a" aria-selected="true">
+      <span class="key">A</span> Split Workspace
+    </button>
+    <button type="button" class="dir-tab" role="tab" id="tab-b" data-dir="b" aria-selected="false">
+      <span class="key">B</span> Routing Pipeline
+    </button>
+    <button type="button" class="dir-tab" role="tab" id="tab-c" data-dir="c" aria-selected="false">
+      <span class="key">C</span> Flat Table + Inspector
+    </button>
+    <button type="button" class="dir-tab" role="tab" id="tab-d" data-dir="d" aria-selected="false">
+      <span class="key">D</span> Refined Stack + By Exit
+    </button>
+  </div>
+
+  <div class="studio-controls">
+    <div class="seg-pill" aria-label="Window width">
+      <button type="button" data-width="880" aria-pressed="false">880 px</button>
+      <button type="button" data-width="980" aria-pressed="true">980 px</button>
+    </div>
+    <div class="seg-pill" aria-label="Window appearance">
+      <button type="button" data-theme="light" aria-pressed="false">Light</button>
+      <button type="button" data-theme="dark" aria-pressed="true">Dark</button>
+    </div>
+  </div>
+</header>
+
+<main class="stage-wrap">
+  <section class="dir-brief" id="dir-brief" aria-live="polite"></section>
+
+  <div class="stage">
+    <div class="mac-window win-theme" id="mac-window" data-appearance="dark" style="--win-width:980px">
+      <div class="titlebar">
+        <div class="traffic-lights"><span class="tl-r"></span><span class="tl-y"></span><span class="tl-g"></span></div>
+        <div class="window-title">Wayfork Settings</div>
+      </div>
+
+      <div class="win-body">
+        <aside class="app-sidebar" aria-label="Settings sections">
+          <div class="nav-item"><svg><use href="#ic-tunnels"/></svg><span>Tunnels</span></div>
+          <div class="nav-item active"><svg><use href="#ic-rules"/></svg><span>Rules</span></div>
+          <div class="nav-item"><svg><use href="#ic-gear"/></svg><span>General</span></div>
+          <div class="nav-foot"><span class="dot ok"></span><span>On · 3 of 4 exits up</span></div>
+        </aside>
+
+        <div class="win-main" id="win-main"></div>
+      </div>
+
+      <div class="popup-menu" id="exit-menu" hidden role="menu" aria-label="Choose exit"></div>
+      <div class="recent-popover" id="recent-popover" hidden></div>
+      <div class="undo-toast" id="undo-toast" hidden role="status">
+        <span id="undo-text"></span>
+        <button type="button" id="undo-btn">Undo</button>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+const EXITS = {
+  germany: { id: 'germany', name: 'Germany', kind: 'group', member: 'de-vision', latency: 48, status: 'ok' },
+  netherlands: { id: 'netherlands', name: 'Netherlands', kind: 'group', member: 'ned', latency: 57, status: 'ok' },
+  finland: { id: 'finland', name: 'Finland', kind: 'group', member: 'fi-1', latency: 71, status: 'ok' },
+  singapore: { id: 'singapore', name: 'Singapore', kind: 'group', member: 'sg-trojan', latency: 196, status: 'ok' },
+  office: { id: 'office', name: 'Office VPN', kind: 'tunnel', member: null, latency: null, status: 'bad', error: 'can’t connect' },
+  direct: { id: 'direct', name: 'Direct', kind: 'direct', member: null, latency: null, status: 'direct' }
+};
+
+const BRIEFS = {
+  a: {
+    title: 'A · Split Workspace (Master–Detail)',
+    desc: 'Lists live in a dedicated left rail in real evaluation order: Direct exceptions pinned at the top, priority lists numbered below, and Everything else anchored at the bottom. Selecting a list opens a calm, borderless macOS table on the right — zero collapsed-card chaos.',
+    strength: 'Fits cleanly in 880 px; zero scrolling across nested accordions; Recent sits in the rail instead of eating vertical space.',
+    tradeoff: 'Shows one list’s rules at a time (use Search to inspect or trace across all lists).',
+    native: 'Native SwiftUI HSplitView / List + Table; Flutter Row + NavigationPane.'
+  },
+  b: {
+    title: 'B · Routing Pipeline (Top-to-Bottom Packet Flow)',
+    desc: 'Visualizes exactly how Wayfork evaluates traffic: Direct exceptions enter first, then numbered lists 1 → 2 → 3 → 4, ending at the Everything else fallback at the bottom. Type a host like bank.example or claude.ai in the top bar to watch the winning stage light up.',
+    strength: 'Cures the “how do priorities work?” confusion immediately; live host tracing built straight into the list view.',
+    tradeoff: 'Expanding several large lists still requires vertical scrolling.',
+    native: 'SwiftUI ScrollView + aligned Grid + custom connector rail; clean Fluent UI Expander rail on Windows.'
+  },
+  c: {
+    title: 'C · Flat Table + Rule Inspector (Little Snitch / Linear)',
+    desc: 'Drops nested cards completely. All rules render in one razor-straight, 1-line-per-row table with sticky list headers and top list filter chips. Rare fields (Match type, Protocol, Pin exit, Note, Shadowing diagnostics) move into a clean right-hand Inspector instead of cramming dropdowns onto every row.',
+    strength: 'Fastest scanning at scale; mathematically straight columns; Notes & Pins are finally visible without right-click hunting.',
+    tradeoff: 'Needs ~940–980 px when the inspector is open (or collapsible inspector at 880 px).',
+    native: 'SwiftUI Table + .inspector(isPresented:) (macOS 14 native!); Flutter DataTable + side pane.'
+  },
+  d: {
+    title: 'D · Refined List Stack + By Priority / By Exit Switch',
+    desc: 'Keeps the familiar single-column model closest to what is already built, but fixes every alignment and hierarchy flaw: aligned fixed-width right columns across headers, quiet hover-only Match/Protocol pickers, single-line traffic with micro-activity meters, honest Direct-first / Fallback-bottom order, and a “By exit” overview.',
+    strength: 'Lowest rewrite cost on macOS & Windows; “By exit” answers “what breaks if Germany goes down?” in one click.',
+    tradeoff: 'Still an accordion model when many lists are open at once.',
+    native: 'Direct refinement of existing RulesSettingsView.swift + Flutter rules_page.dart.'
+  }
+};
+
+const state = {
+  dir: 'a',
+  theme: 'dark',
+  width: 980,
+  defaultExit: 'finland',
+  selectedListId: 'ai',
+  selectedRuleId: 'r-claude',
+  viewModeD: 'priority',
+  search: '',
+  filterListC: 'all',
+  openLists: { direct: false, ai: true, tg: false, work: false, media: false },
+  undo: null,
+  recent: [
+    { id: 'rec1', host: 'cdn.oaistatic.com', app: 'Chrome', via: 'Finland' },
+    { id: 'rec2', host: 'api.linear.app', app: 'Safari', via: 'Finland' },
+    { id: 'rec3', host: 'updates.figma.com', app: 'Figma', via: 'Finland' },
+    { id: 'rec4', host: 'meet.google.com', app: 'Chrome', via: 'Finland' }
+  ],
+  lists: [
+    {
+      id: 'direct', name: 'Banks & Local', color: '#2da44e', target: { type: 'exit', id: 'direct' }, enabled: true,
+      rules: [
+        { id: 'r-bank', pattern: 'bank.example', match: 'suffix', network: null, pin: null, enabled: true, note: '', downK: 4.2, upK: 0.9 },
+        { id: 'r-gos', pattern: 'gosuslugi.ru', match: 'suffix', network: null, pin: null, enabled: true, note: '', downK: 0, upK: 0 },
+        { id: 'r-lan', pattern: '192.168.1.0/24', match: 'ip', network: null, pin: null, enabled: true, note: 'Home NAS & printer', downK: 128, upK: 16 }
+      ]
+    },
+    {
+      id: 'ai', name: 'AI Services', color: '#d97757', target: { type: 'exit', id: 'germany' }, enabled: true,
+      rules: [
+        { id: 'r-openai', pattern: 'openai.com', match: 'suffix', network: null, pin: null, enabled: true, note: '', downK: 620, upK: 24 },
+        { id: 'r-claude', pattern: 'claude.ai', match: 'suffix', network: null, pin: null, enabled: true, note: 'Web + streaming', downK: 340, upK: 14 },
+        { id: 'r-anthro', pattern: 'anthropic.com', match: 'suffix', network: null, pin: null, enabled: true, note: '', downK: 18, upK: 6.2 },
+        { id: 'r-gemini', pattern: 'gemini.google.com', match: 'exact', network: null, pin: null, enabled: true, note: '', downK: 148, upK: 12 },
+        { id: 'r-aistudio', pattern: 'aistudio.google.com', match: 'suffix', network: null, pin: null, enabled: true, note: '', downK: 0, upK: 0 },
+        { id: 'r-term', pattern: 'Terminal', isApp: true, appBg: '#22262c', appGlyph: '>_', match: 'app', network: null, pin: null, enabled: true, note: '', downK: 42, upK: 8.4 },
+        { id: 'r-agy', pattern: 'Antigravity', isApp: true, appBg: '#2563eb', appGlyph: 'A', match: 'app', network: 'tcp', pin: null, enabled: true, note: '', downK: 86, upK: 9.6 }
+      ]
+    },
+    {
+      id: 'tg', name: 'Telegram & Calls', color: '#0ea5e9', target: { type: 'exit', id: 'netherlands' }, enabled: true,
+      rules: [
+        { id: 'r-tg-tcp', pattern: 'Telegram', isApp: true, appBg: '#229ed9', appGlyph: 'T', match: 'app', network: 'tcp', pin: null, enabled: true, note: '', downK: 46, upK: 7.1 },
+        { id: 'r-tg-udp', pattern: 'Telegram', isApp: true, appBg: '#229ed9', appGlyph: 'T', match: 'app', network: 'udp', pin: 'direct', enabled: true, note: 'Voice calls stay direct', downK: 12, upK: 11 },
+        { id: 'r-tme', pattern: 't.me', match: 'suffix', network: null, pin: null, enabled: true, note: '', downK: 0, upK: 0 },
+        { id: 'r-tgip', pattern: '149.154.160.0/20', match: 'ip', network: null, pin: null, enabled: true, note: '', downK: 22, upK: 3.4 }
+      ]
+    },
+    {
+      id: 'work', name: 'Work', color: '#7c3aed', target: { type: 'exit', id: 'office' }, enabled: true,
+      rules: [
+        { id: 'r-git', pattern: 'git.corp.example', match: 'suffix', network: null, pin: null, enabled: true, note: '', downK: 0, upK: 0 },
+        { id: 'r-jira', pattern: 'jira.corp.example', match: 'suffix', network: null, pin: null, enabled: true, note: '', downK: 0, upK: 0 },
+        { id: 'r-corpnet', pattern: '10.8.0.0/16', match: 'ip', network: null, pin: null, enabled: true, note: 'Internal staging', downK: 0, upK: 0 },
+        { id: 'r-bank-dup', pattern: 'bank.example', match: 'suffix', network: null, pin: null, enabled: true, note: '', downK: 0, upK: 0, shadowedBy: 'Banks & Local' }
+      ]
+    },
+    {
+      id: 'media', name: 'Media', color: '#e5484d', target: { type: 'default' }, enabled: false,
+      rules: [
+        { id: 'r-yt', pattern: 'youtube.com', match: 'suffix', network: null, pin: null, enabled: true, note: '', downK: 0, upK: 0 },
+        { id: 'r-gv', pattern: 'googlevideo.com', match: 'suffix', network: null, pin: null, enabled: true, note: '', downK: 0, upK: 0 },
+        { id: 'r-tw', pattern: 'twitch.tv', match: 'suffix', network: null, pin: null, enabled: false, note: 'Paused during work', downK: 0, upK: 0 }
+      ]
+    }
+  ]
+};
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function resolveExit(target) {
+  if (!target || target.type === 'default') return EXITS[state.defaultExit];
+  return EXITS[target.id] || EXITS.direct;
+}
+
+function isDirectList(list) {
+  return list.target.type === 'exit' && list.target.id === 'direct';
+}
+
+function orderedLists() {
+  const direct = state.lists.filter(isDirectList);
+  const regular = state.lists.filter((l) => !isDirectList(l));
+  return { direct, regular, all: [...direct, ...regular] };
+}
+
+function fmtRate(k) {
+  if (!k || k <= 0) return null;
+  if (k >= 1000) return `${(k / 1000).toFixed(1)} MB/s`;
+  return k >= 10 ? `${Math.round(k)} KB/s` : `${k.toFixed(1)} KB/s`;
+}
+
+function listPreviewText(list) {
+  const unique = [];
+  for (const r of list.rules) {
+    if (!unique.includes(r.pattern)) unique.push(r.pattern);
+  }
+  return unique.slice(0, 3).join(', ') + (unique.length > 3 ? ` +${unique.length - 3}` : '');
+}
+
+function directIconHtml(size = 11) {
+  return `<svg style="width:${size}px;height:${size}px;color:var(--ok-ink);display:block"><use href="#ic-direct"/></svg>`;
+}
+function listTotalDown(list) {
+  if (!list.enabled) return 0;
+  return list.rules.reduce((sum, r) => sum + (r.enabled ? (r.downK || 0) : 0), 0);
+}
+
+function renderRateInline(downK, upK, compact = false) {
+  if (!downK && !upK) return `<span class="rate-inline idle">—</span>`;
+  const d = fmtRate(downK) || '0';
+  const u = fmtRate(upK);
+  if (compact) {
+    return `<span class="rate-inline" title="Down ${d}${u ? ' · Up ' + u : ''}"><span class="dn"><span class="arr">↓</span>${d}</span></span>`;
+  }
+  return `<span class="rate-inline" title="Down ${d}${u ? ' · Up ' + u : ''}"><span class="dn"><span class="arr">↓</span>${d}</span>${u ? `<span class="up"><span class="arr">↑</span>${u}</span>` : ''}</span>`;
+}
+
+function dotClassForExit(exit) {
+  if (exit.status === 'bad') return 'bad';
+  if (exit.kind === 'direct') return 'direct';
+  if (exit.kind === 'group') return 'group';
+  return 'ok';
+}
+
+function renderRouteButton(list, widthStyle = '') {
+  const exit = resolveExit(list.target);
+  const followsDefault = list.target.type === 'default';
+  const label = followsDefault ? 'Everything else' : exit.name;
+  const sub = followsDefault ? exit.name : (exit.member || (exit.status === 'bad' ? 'offline' : ''));
+  return `
+    <button type="button" class="route-btn ${exit.status === 'bad' ? 'is-bad' : ''}" data-open-exit="${list.id}" style="${widthStyle}" title="Change route for ${esc(list.name)}">
+      <span class="dot ${dotClassForExit(exit)}"></span>
+      <span class="route-name">${esc(label)}</span>
+      ${sub ? `<span class="route-sub">${esc(sub)}</span>` : ''}
+      <svg class="chev"><use href="#ic-chev-ud"/></svg>
+    </button>
+  `;
+}
+
+function renderFallbackButton(widthStyle = '') {
+  const exit = EXITS[state.defaultExit];
+  return `
+    <button type="button" class="route-btn ${exit.status === 'bad' ? 'is-bad' : ''}" data-open-exit="__default__" style="${widthStyle}" title="Change fallback route">
+      <span class="dot ${dotClassForExit(exit)}"></span>
+      <span class="route-name">${esc(exit.name)}</span>
+      ${exit.member ? `<span class="route-sub">${esc(exit.member)}</span>` : ''}
+      <svg class="chev"><use href="#ic-chev-ud"/></svg>
+    </button>
+  `;
+}
+
+function matchWord(m) {
+  return { suffix: 'subdomains', exact: 'exact', wildcard: 'wildcard', ip: 'IP range', app: 'app' }[m] || m;
+}
+
+function networkWord(n) {
+  return n === 'tcp' ? 'TCP only' : n === 'udp' ? 'UDP only' : 'TCP + UDP';
+}
+
+function traceHost(query) {
+  const q = query.trim().toLowerCase();
+  if (!q || (!q.includes('.') && !q.includes('/'))) return null;
+  const { all } = orderedLists();
+  const hits = [];
+  for (const list of all) {
+    if (!list.enabled) continue;
+    for (const r of list.rules) {
+      if (!r.enabled || r.isApp) continue;
+      const p = r.pattern.toLowerCase();
+      let ok = false;
+      if (r.match === 'exact') ok = q === p;
+      else if (r.match === 'suffix') ok = q === p || q.endsWith('.' + p);
+      else if (r.match === 'ip') ok = p.startsWith(q) || q === p;
+      if (ok) hits.push({ list, rule: r, exit: r.pin ? EXITS[r.pin] : resolveExit(list.target) });
+    }
+  }
+  if (hits.length) return { host: q, winner: hits[0], shadowed: hits.slice(1), fallback: false };
+  return { host: q, winner: null, shadowed: [], fallback: true, exit: EXITS[state.defaultExit] };
+}
+
+function searchMatches(query) {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const { all } = orderedLists();
+  const out = [];
+  for (const list of all) {
+    for (const r of list.rules) {
+      if (
+        r.pattern.toLowerCase().includes(q) ||
+        (r.note || '').toLowerCase().includes(q) ||
+        list.name.toLowerCase().includes(q)
+      ) {
+        out.push({ list, rule: r });
+      }
+    }
+  }
+  return out;
+}
+
+function showUndo(message, revertFn) {
+  state.undo = { message, revertFn };
+  const toast = document.getElementById('undo-toast');
+  document.getElementById('undo-text').textContent = message;
+  toast.hidden = false;
+  clearTimeout(showUndo._t);
+  showUndo._t = setTimeout(() => { toast.hidden = true; state.undo = null; }, 7000);
+}
+
+/* =====================================================================
+   RENDER DIRECTION A: SPLIT WORKSPACE
+   ===================================================================== */
+function renderDirA() {
+  const { direct, regular, all } = orderedLists();
+  const q = state.search.trim();
+  const activeList = all.find((l) => l.id === state.selectedListId) || all[0];
+
+  const railItem = (list, idxLabel) => {
+    const exit = resolveExit(list.target);
+    const total = listTotalDown(list);
+    const isSel = !q && state.selectedListId === list.id;
+    const isBad = exit.status === 'bad' && list.enabled;
+    return `
+      <button type="button" class="a-list-item ${list.enabled ? '' : 'is-paused'}" data-select-list="${list.id}" aria-current="${isSel ? 'true' : 'false'}">
+        <div class="a-li-top">
+          <span class="a-li-order">${idxLabel}</span>
+          <span class="list-dot" style="background:${list.color}"></span>
+          <span class="a-li-name">${esc(list.name)}</span>
+          <span class="a-li-meta">${total ? fmtRate(total) : list.rules.length}</span>
+        </div>
+        <div class="a-li-sub ${isBad ? 'is-bad' : ''}">
+          <span class="dot ${dotClassForExit(exit)}"></span>
+          <span class="exit-txt">${!list.enabled ? 'Paused' : (list.target.type === 'default' ? `Fallback (${exit.name})` : exit.name)}${isBad ? ' · offline' : (exit.latency && list.enabled ? ` · ${exit.latency}ms` : '')}</span>
+        </div>
+      </button>
+    `;
+  };
+
+  let detailHtml = '';
+  if (q) {
+    const trace = traceHost(q);
+    const hits = searchMatches(q);
+    detailHtml = `
+      <div class="a-detail-head">
+        <div class="a-dh-title">
+          <h2>Search: “${esc(q)}”</h2>
+          <div class="a-dh-sub">${hits.length} matching rule${hits.length === 1 ? '' : 's'} across ${all.length} lists</div>
+        </div>
+        <button type="button" class="mac-btn" data-clear-search>Clear</button>
+      </div>
+      ${trace ? `
+        <div class="verdict-box ${trace.winner?.exit.id === 'direct' ? 'is-direct' : ''}">
+          <span class="dot ${dotClassForExit(trace.winner ? trace.winner.exit : trace.exit)}"></span>
+          <div>
+            <span class="mono">${esc(trace.host)}</span> → <strong>${esc((trace.winner ? trace.winner.exit : trace.exit).name)}</strong>
+            <span class="muted"> · ${trace.winner ? `matched “${esc(trace.winner.rule.pattern)}” in ${esc(trace.winner.list.name)}` : 'no rule matched — goes to Everything else'}</span>
+          </div>
+        </div>
+      ` : ''}
+      <div class="a-cols"><span></span><span>Site or app</span><span>List &amp; exit</span><span class="r">Traffic</span></div>
+      <div class="a-rows">
+        ${hits.length ? hits.map(({ list, rule }) => {
+          const exit = rule.pin ? EXITS[rule.pin] : resolveExit(list.target);
+          return `
+            <div class="a-row ${rule.enabled && list.enabled ? '' : 'is-disabled'}">
+              <input type="checkbox" class="mac-cb" data-toggle-rule="${list.id}:${rule.id}" ${rule.enabled ? 'checked' : ''} aria-label="Toggle ${esc(rule.pattern)}">
+              <div class="a-pat-cell">
+                <div class="a-pat-line">
+                  ${rule.isApp ? `<span class="app-glyph" style="background:${rule.appBg}">${esc(rule.appGlyph)}</span>` : ''}
+                  <span class="a-pat-txt ${rule.isApp ? '' : 'mono'}">${esc(rule.pattern)}</span>
+                  ${rule.shadowedBy ? `<span class="tag warn">shadowed by ${esc(rule.shadowedBy)}</span>` : ''}
+                </div>
+              </div>
+              <div class="a-traits">
+                <span class="list-dot" style="background:${list.color}"></span>
+                <span style="font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(list.name)} → ${esc(exit.name)}</span>
+              </div>
+              ${renderRateInline(rule.enabled && list.enabled ? rule.downK : 0, rule.enabled && list.enabled ? rule.upK : 0, true)}
+            </div>
+          `;
+        }).join('') : `<div style="padding:28px 18px" class="muted">No rules match “${esc(q)}”.</div>`}
+      </div>
+    `;
+  } else if (state.selectedListId === '__recent__') {
+    detailHtml = `
+      <div class="a-detail-head">
+        <div class="a-dh-title">
+          <h2>Recent sites</h2>
+          <div class="a-dh-sub">Unmatched domains seen in the last 5 minutes — pick a list to route them</div>
+        </div>
+      </div>
+      <div class="a-rows">
+        ${state.recent.map((rec) => `
+          <div class="a-row" style="grid-template-columns:minmax(0,1fr) 90px 144px">
+            <div class="a-pat-line"><span class="a-pat-txt mono">${esc(rec.host)}</span></div>
+            <span class="muted" style="font-size:11.5px">${esc(rec.app)}</span>
+            <button type="button" class="mac-btn" data-add-recent="${rec.id}" style="justify-self:end">+ Add to AI Services</button>
+          </div>
+        `).join('') || `<div style="padding:28px 18px" class="muted">All recent sites have been added.</div>`}
+      </div>
+    `;
+  } else if (activeList) {
+    const exit = resolveExit(activeList.target);
+    const rank = isDirectList(activeList) ? 'Checked first (Direct exception)' : `Priority #${regular.indexOf(activeList) + 1} of ${regular.length}`;
+    detailHtml = `
+      <div class="a-detail-head">
+        <span class="list-badge" style="background:${activeList.color}">${esc(activeList.name[0])}</span>
+        <div class="a-dh-title">
+          <h2>${esc(activeList.name)}</h2>
+          <div class="a-dh-sub">${rank} · ${activeList.rules.length} rules</div>
+        </div>
+        ${renderRouteButton(activeList, 'max-inline-size:185px')}
+        <input type="checkbox" class="mac-switch" data-toggle-list="${activeList.id}" ${activeList.enabled ? 'checked' : ''} aria-label="Enable ${esc(activeList.name)}">
+        <button type="button" class="mac-btn ghost icon-only" title="List actions"><svg style="width:14px;height:14px"><use href="#ic-dots"/></svg></button>
+      </div>
+      ${!activeList.enabled ? `<div class="a-banner muted-bg">Paused — rules in this list are skipped; traffic continues to lower lists and Everything else.</div>` : ''}
+      ${activeList.enabled && exit.status === 'bad' ? `<div class="a-banner bad"><span class="dot bad"></span><span>${esc(exit.name)} can’t connect — ${activeList.rules.length} rules are waiting. Pick another exit above to switch all of them at once.</span></div>` : ''}
+      <div class="a-cols">
+        <span></span>
+        <span>Site or app</span>
+        <span>Match &amp; scope</span>
+        <span class="r">Traffic</span>
+      </div>
+      <div class="a-rows">
+        ${activeList.rules.map((r) => `
+          <div class="a-row ${r.enabled && activeList.enabled ? '' : 'is-disabled'}">
+            <input type="checkbox" class="mac-cb" data-toggle-rule="${activeList.id}:${r.id}" ${r.enabled ? 'checked' : ''} aria-label="Enable ${esc(r.pattern)}">
+            <div class="a-pat-cell">
+              <div class="a-pat-line">
+                ${r.isApp ? `<span class="app-glyph" style="background:${r.appBg}">${esc(r.appGlyph)}</span>` : ''}
+                <span class="a-pat-txt ${r.isApp ? '' : 'mono'}">${esc(r.pattern)}</span>
+                ${r.pin ? `<span class="tag pin"><svg style="width:9px;height:9px"><use href="#ic-pin"/></svg>${esc(EXITS[r.pin].name)}</span>` : ''}
+                ${r.shadowedBy ? `<span class="tag warn">shadowed by ${esc(r.shadowedBy)}</span>` : ''}
+              </div>
+              ${r.note ? `<div class="a-pat-sub">${esc(r.note)}</div>` : ''}
+            </div>
+            <div class="a-traits">
+              ${r.isApp ? `
+                <select class="ghost-select ${r.network ? 'is-narrow' : ''}" data-set-net="${activeList.id}:${r.id}" aria-label="Protocol">
+                  <option value="" ${!r.network ? 'selected' : ''}>TCP + UDP</option>
+                  <option value="tcp" ${r.network === 'tcp' ? 'selected' : ''}>TCP only</option>
+                  <option value="udp" ${r.network === 'udp' ? 'selected' : ''}>UDP only</option>
+                </select>
+              ` : r.match === 'ip' ? `
+                <span class="tag">IP</span>
+                <select class="ghost-select ${r.network ? 'is-narrow' : ''}" data-set-net="${activeList.id}:${r.id}" aria-label="Protocol">
+                  <option value="" ${!r.network ? 'selected' : ''}>TCP + UDP</option>
+                  <option value="tcp" ${r.network === 'tcp' ? 'selected' : ''}>TCP only</option>
+                  <option value="udp" ${r.network === 'udp' ? 'selected' : ''}>UDP only</option>
+                </select>
+              ` : `
+                <select class="ghost-select ${r.match !== 'suffix' ? 'is-narrow' : ''}" data-set-match="${activeList.id}:${r.id}" aria-label="Match type">
+                  <option value="suffix" ${r.match === 'suffix' ? 'selected' : ''}>subdomains</option>
+                  <option value="exact" ${r.match === 'exact' ? 'selected' : ''}>exact only</option>
+                  <option value="wildcard" ${r.match === 'wildcard' ? 'selected' : ''}>wildcard</option>
+                  <option value="ip" ${r.match === 'ip' ? 'selected' : ''}>IP range</option>
+                </select>
+              `}
+            </div>
+            ${renderRateInline(r.enabled && activeList.enabled ? r.downK : 0, r.enabled && activeList.enabled ? r.upK : 0, true)}
+          </div>
+        `).join('')}
+      </div>
+      <form class="a-addbar" data-add-rule-form="${activeList.id}">
+        <input type="text" placeholder="Add domain, IP range (e.g. cursor.com), press Enter…" aria-label="Add site or IP">
+        <button type="submit" class="mac-btn primary">Add</button>
+        <button type="button" class="mac-btn" data-add-app="${activeList.id}">App…</button>
+      </form>
+    `;
+  }
+
+  return `
+    <div class="dir-a">
+      <div class="a-rail">
+        <div class="a-rail-top">
+          <div class="mac-search" style="flex:1">
+            <svg><use href="#ic-search"/></svg>
+            <input type="text" data-search-input value="${esc(state.search)}" placeholder="Search or test site…">
+            ${q ? `<button type="button" class="clear-btn" data-clear-search aria-label="Clear">×</button>` : ''}
+          </div>
+          <button type="button" class="mac-btn icon-only" data-new-list title="New list"><svg style="width:13px;height:13px"><use href="#ic-plus"/></svg></button>
+        </div>
+        <div class="a-rail-scroll">
+          ${direct.length ? `
+            <div class="a-section-lbl"><span>Direct first</span><span>Always wins</span></div>
+            ${direct.map((l) => railItem(l, directIconHtml(11))).join('')}
+          ` : ''}
+          <div class="a-section-lbl"><span>Priority lists</span><span>Top → bottom</span></div>
+          ${regular.map((l, i) => railItem(l, String(i + 1))).join('')}
+          <div class="a-section-lbl" style="margin-block-start:8px"><span>Discovery</span></div>
+          <button type="button" class="a-list-item" data-select-list="__recent__" aria-current="${!q && state.selectedListId === '__recent__' ? 'true' : 'false'}">
+            <div class="a-li-top">
+              <svg style="width:14px;height:14px;color:var(--fg2);flex:none"><use href="#ic-clock"/></svg>
+              <span class="a-li-name">Recent sites</span>
+              <span class="tag acc">${state.recent.length}</span>
+            </div>
+          </button>
+        </div>
+        <div class="a-rail-fallback">
+          <div class="a-fb-lbl"><strong>Everything else</strong><span>Fallback</span></div>
+          ${renderFallbackButton('inline-size:100%')}
+        </div>
+      </div>
+      <div class="a-detail">${detailHtml}</div>
+    </div>
+  `;
+}
+
+/* =====================================================================
+   RENDER DIRECTION B: ROUTING PIPELINE
+   ===================================================================== */
+function renderDirB() {
+  const { direct, regular } = orderedLists();
+  const q = state.search.trim();
+  const trace = q ? traceHost(q) : null;
+
+  const renderStage = (list, nodeLabel, isDirectStage) => {
+    const exit = resolveExit(list.target);
+    const isOpen = !!state.openLists[list.id] || (trace && trace.winner?.list.id === list.id) || (q && list.rules.some((r) => r.pattern.toLowerCase().includes(q.toLowerCase())));
+    const isWin = trace && trace.winner?.list.id === list.id;
+    const isDim = trace && !isWin && !trace.shadowed.some((s) => s.list.id === list.id);
+    const total = listTotalDown(list);
+    const preview = !list.enabled
+      ? 'Paused — skipped in pipeline'
+      : exit.status === 'bad'
+        ? `${exit.name} offline — ${list.rules.length} rules waiting`
+        : listPreviewText(list);
+
+    return `
+      <div class="pipe-stage ${isDirectStage ? 'is-direct' : ''} ${list.enabled ? '' : 'is-paused'} ${isWin ? 'trace-win' : ''} ${isDim ? 'trace-dim' : ''}">
+        <div class="pipe-rail">
+          <div class="pipe-node" title="${isDirectStage ? 'Direct exceptions run first' : 'Priority ' + nodeLabel}">${nodeLabel}</div>
+          <div class="pipe-line"></div>
+        </div>
+        <section class="pipe-card ${isOpen ? 'is-open' : ''}">
+          ${isDirectStage ? `<div class="pipe-eyebrow"><span>Direct exceptions — evaluated before all tunnel lists</span><span>${list.rules.length} rules</span></div>` : ''}
+          <div class="pipe-head" data-toggle-open="${list.id}">
+            <button type="button" class="pipe-chevr" aria-expanded="${isOpen}" aria-label="Expand ${esc(list.name)}">
+              <svg style="width:12px;height:12px"><use href="#ic-chev-r"/></svg>
+            </button>
+            <div class="pipe-id">
+              <span class="list-badge sm" style="background:${list.color}">${esc(list.name[0])}</span>
+              <strong>${esc(list.name)}</strong>
+              <span class="pipe-preview ${exit.status === 'bad' && list.enabled ? 'bad' : ''}">${isOpen ? `${list.rules.length} rules` : esc(preview)}</span>
+            </div>
+            <div data-stop-prop>${renderRouteButton(list, 'inline-size:100%')}</div>
+            <div style="text-align:end">${renderRateInline(total, 0, true)}</div>
+            <div data-stop-prop style="display:flex;justify-content:flex-end">
+              <input type="checkbox" class="mac-switch" data-toggle-list="${list.id}" ${list.enabled ? 'checked' : ''} aria-label="Enable ${esc(list.name)}">
+            </div>
+          </div>
+          ${isOpen ? `
+            <div class="pipe-table-head">
+              <span></span><span>Site or app</span><span>Match</span><span>Protocol</span><span class="r">Traffic</span>
+            </div>
+            ${list.rules.map((r) => {
+              const hit = trace && trace.winner?.rule.id === r.id;
+              return `
+                <div class="pipe-row ${r.enabled ? '' : 'is-disabled'} ${hit ? 'trace-hit' : ''}">
+                  <input type="checkbox" class="mac-cb" data-toggle-rule="${list.id}:${r.id}" ${r.enabled ? 'checked' : ''}>
+                  <div class="a-pat-line" style="min-inline-size:0">
+                    ${r.isApp ? `<span class="app-glyph" style="background:${r.appBg}">${esc(r.appGlyph)}</span>` : ''}
+                    <span class="a-pat-txt ${r.isApp ? '' : 'mono'}">${esc(r.pattern)}</span>
+                    ${r.pin ? `<span class="tag pin"><svg style="width:9px;height:9px"><use href="#ic-pin"/></svg>${esc(EXITS[r.pin].name)}</span>` : ''}
+                    ${r.shadowedBy ? `<span class="tag warn">shadowed</span>` : ''}
+                    ${r.note ? `<span class="muted" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">· ${esc(r.note)}</span>` : ''}
+                  </div>
+                  <div>
+                    ${r.isApp ? `<span class="muted" style="font-size:11.5px">Application</span>` : `
+                      <select class="ghost-select ${r.match !== 'suffix' ? 'is-narrow' : ''}" data-set-match="${list.id}:${r.id}">
+                        <option value="suffix" ${r.match === 'suffix' ? 'selected' : ''}>subdomains</option>
+                        <option value="exact" ${r.match === 'exact' ? 'selected' : ''}>exact only</option>
+                        <option value="wildcard" ${r.match === 'wildcard' ? 'selected' : ''}>wildcard</option>
+                        <option value="ip" ${r.match === 'ip' ? 'selected' : ''}>IP range</option>
+                      </select>
+                    `}
+                  </div>
+                  <div>
+                    ${(r.isApp || r.match === 'ip') ? `
+                      <select class="ghost-select ${r.network ? 'is-narrow' : ''}" data-set-net="${list.id}:${r.id}">
+                        <option value="" ${!r.network ? 'selected' : ''}>TCP + UDP</option>
+                        <option value="tcp" ${r.network === 'tcp' ? 'selected' : ''}>TCP only</option>
+                        <option value="udp" ${r.network === 'udp' ? 'selected' : ''}>UDP only</option>
+                      </select>
+                    ` : `<span class="faint">—</span>`}
+                  </div>
+                  ${renderRateInline(r.enabled && list.enabled ? r.downK : 0, r.enabled && list.enabled ? r.upK : 0)}
+                </div>
+              `;
+            }).join('')}
+            <form class="pipe-add" data-add-rule-form="${list.id}">
+              <input type="text" placeholder="Add site or IP to ${esc(list.name)} (Enter)…">
+              <button type="submit" class="mac-btn">Add</button>
+              <button type="button" class="mac-btn ghost" data-add-app="${list.id}">App…</button>
+            </form>
+          ` : ''}
+        </section>
+      </div>
+    `;
+  };
+
+  return `
+    <div class="dir-b">
+      <div class="b-topbar">
+        <h2>Rules</h2>
+        <div class="mac-search" style="inline-size:270px">
+          <svg><use href="#ic-search"/></svg>
+          <input type="text" data-search-input value="${esc(state.search)}" placeholder="Test a site (e.g. bank.example, claude.ai)…">
+          ${q ? `<button type="button" class="clear-btn" data-clear-search>×</button>` : ''}
+        </div>
+        <button type="button" class="mac-btn" data-toggle-recent><svg style="width:13px;height:13px"><use href="#ic-clock"/></svg>Recent (${state.recent.length})</button>
+        <button type="button" class="mac-btn primary" data-new-list><svg style="width:12px;height:12px"><use href="#ic-plus"/></svg>New list</button>
+      </div>
+
+      <div class="b-scroll">
+        ${trace ? `
+          <div class="b-trace-strip">
+            <span class="dot ${dotClassForExit(trace.winner ? trace.winner.exit : trace.exit)}"></span>
+            <div>
+              <strong>Trace:</strong> <span class="mono">${esc(trace.host)}</span> → <strong>${esc((trace.winner ? trace.winner.exit : trace.exit).name)}</strong>
+              <span class="muted"> — ${trace.winner ? `caught at ${esc(trace.winner.list.name)} (${esc(trace.winner.rule.pattern)})${trace.shadowed.length ? `; skipped later match in ${esc(trace.shadowed[0].list.name)}` : ''}` : 'no list matched, falls through to Everything else below'}</span>
+            </div>
+          </div>
+        ` : ''}
+
+        <div class="pipeline">
+          ${direct.map((l) => renderStage(l, directIconHtml(12), true)).join('')}
+          ${regular.map((l, i) => renderStage(l, String(i + 1), false)).join('')}
+
+          <div class="pipe-stage is-fallback ${trace?.fallback ? 'trace-win' : (trace ? 'trace-dim' : '')}">
+            <div class="pipe-rail">
+              <div class="pipe-node">↓</div>
+            </div>
+            <div class="pipe-fallback-card">
+              <div style="flex:1">
+                <strong style="font-size:13px">Everything else</strong>
+                <span class="muted" style="font-size:11.5px;margin-inline-start:8px">Unmatched sites and apps land here</span>
+              </div>
+              ${renderFallbackButton('inline-size:168px')}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+/* =====================================================================
+   RENDER DIRECTION C: FLAT TABLE + RIGHT INSPECTOR
+   ===================================================================== */
+function renderDirC() {
+  const { direct, regular, all } = orderedLists();
+  const q = state.search.trim().toLowerCase();
+  const visibleLists = state.filterListC === 'all' ? all : all.filter((l) => l.id === state.filterListC);
+
+  let selectedEntry = null;
+  for (const list of all) {
+    for (const r of list.rules) {
+      if (r.id === state.selectedRuleId) selectedEntry = { list, rule: r };
+    }
+  }
+  if (!selectedEntry && all[0]?.rules[0]) selectedEntry = { list: all[0], rule: all[0].rules[0] };
+
+  const totalCount = all.reduce((s, l) => s + l.rules.length, 0);
+
+  return `
+    <div class="dir-c">
+      <div class="c-topbar">
+        <h2>Rules</h2>
+        <div class="mac-search" style="inline-size:230px">
+          <svg><use href="#ic-search"/></svg>
+          <input type="text" data-search-input value="${esc(state.search)}" placeholder="Filter domains, apps, notes…">
+          ${q ? `<button type="button" class="clear-btn" data-clear-search>×</button>` : ''}
+        </div>
+        <button type="button" class="mac-btn" data-toggle-recent><svg style="width:13px;height:13px"><use href="#ic-clock"/></svg>Recent (${state.recent.length})</button>
+        <button type="button" class="mac-btn primary" data-new-list><svg style="width:12px;height:12px"><use href="#ic-plus"/></svg>New list</button>
+      </div>
+
+      <div class="c-filterbar" role="group" aria-label="Filter by list">
+        <button type="button" class="c-chip" data-filter-c="all" aria-pressed="${state.filterListC === 'all'}">All <span class="faint num">${totalCount}</span></button>
+        <span class="c-chip-sep"></span>
+        ${all.map((l) => {
+          const exit = resolveExit(l.target);
+          return `
+            <button type="button" class="c-chip" data-filter-c="${l.id}" aria-pressed="${state.filterListC === l.id}" style="${l.enabled ? '' : 'opacity:0.55'}">
+              <span class="list-dot" style="background:${l.color}"></span>
+              <span>${esc(l.name)}</span>
+              <span class="dot ${dotClassForExit(exit)}"></span>
+            </button>
+          `;
+        }).join('')}
+      </div>
+
+      <div class="c-workspace">
+        <div class="c-table-pane">
+          <div class="c-cols">
+            <span></span><span>Site or app</span><span>Traits</span><span class="r">Traffic</span>
+          </div>
+          <div class="c-rows">
+            ${visibleLists.map((list) => {
+              const filteredRules = list.rules.filter((r) => !q || r.pattern.toLowerCase().includes(q) || (r.note || '').toLowerCase().includes(q) || list.name.toLowerCase().includes(q));
+              if (q && !filteredRules.length) return '';
+              const orderLbl = isDirectList(list) ? 'Direct first' : `#${regular.indexOf(list) + 1}`;
+              return `
+                <div class="c-group-bar">
+                  <span class="c-order">${orderLbl}</span>
+                  <span class="list-dot" style="background:${list.color}"></span>
+                  <strong>${esc(list.name)}</strong>
+                  <span class="faint num" style="font-size:11px">${filteredRules.length}</span>
+                  <div style="margin-inline-start:auto;display:flex;align-items:center;gap:8px">
+                    ${renderRouteButton(list, 'block-size:21px;font-size:11.5px')}
+                    <input type="checkbox" class="mac-switch" data-toggle-list="${list.id}" ${list.enabled ? 'checked' : ''}>
+                  </div>
+                </div>
+                ${filteredRules.map((r) => {
+                  const isSel = selectedEntry?.rule.id === r.id;
+                  const tags = [];
+                  if (r.pin) tags.push(`<span class="tag pin"><svg style="width:9px;height:9px"><use href="#ic-pin"/></svg>${esc(EXITS[r.pin].name)}</span>`);
+                  if (r.shadowedBy) tags.push(`<span class="tag warn">shadowed</span>`);
+                  if (r.network) tags.push(`<span class="tag">${networkWord(r.network)}</span>`);
+                  else if (r.match === 'exact' || r.match === 'wildcard') tags.push(`<span class="tag">${matchWord(r.match)}</span>`);
+                  if (r.note && tags.length < 2) tags.push(`<span class="tag" title="${esc(r.note)}">note</span>`);
+                  return `
+                    <div class="c-row ${isSel ? 'is-selected' : ''} ${r.enabled && list.enabled ? '' : 'is-disabled'}" data-select-rule="${r.id}">
+                      <div data-stop-prop><input type="checkbox" class="mac-cb" data-toggle-rule="${list.id}:${r.id}" ${r.enabled ? 'checked' : ''}></div>
+                      <div class="a-pat-line" style="min-inline-size:0">
+                        ${r.isApp ? `<span class="app-glyph" style="background:${r.appBg}">${esc(r.appGlyph)}</span>` : ''}
+                        <span class="a-pat-txt ${r.isApp ? '' : 'mono'}">${esc(r.pattern)}</span>
+                      </div>
+                      <div class="c-tags">${tags.join('') || `<span class="faint" style="font-size:11px">${r.isApp ? 'app' : matchWord(r.match)}</span>`}</div>
+                      ${renderRateInline(r.enabled && list.enabled ? r.downK : 0, r.enabled && list.enabled ? r.upK : 0, true)}
+                    </div>
+                  `;
+                }).join('')}
+              `;
+            }).join('')}
+          </div>
+          <form class="a-addbar" style="padding:7px 16px" data-add-rule-form="${state.filterListC === 'all' ? (selectedEntry?.list.id || all[0].id) : state.filterListC}">
+            <input type="text" placeholder="Quick add site or IP to ${esc((all.find((l) => l.id === (state.filterListC === 'all' ? (selectedEntry?.list.id || all[0].id) : state.filterListC)) || all[0]).name)} (Enter)…">
+            <button type="submit" class="mac-btn">Add</button>
+          </form>
+          <div class="c-fallback-foot">
+            <strong>Everything else</strong>
+            <span class="muted" style="flex:1;font-size:11.5px">Fallback for unmatched connections</span>
+            ${renderFallbackButton('inline-size:158px')}
+          </div>
+        </div>
+
+        <aside class="c-inspector" aria-label="Rule inspector">
+          ${selectedEntry ? (() => {
+            const { list, rule } = selectedEntry;
+            const effExit = rule.pin ? EXITS[rule.pin] : resolveExit(list.target);
+            return `
+              <div class="insp-head">
+                <strong>Rule details</strong>
+                <span class="tag ${rule.enabled && list.enabled ? 'ok' : ''}">${rule.enabled && list.enabled ? 'Active' : 'Paused'}</span>
+              </div>
+              ${rule.shadowedBy ? `<div class="insp-warn">Never used — <strong>${esc(rule.shadowedBy)}</strong> matches <span class="mono">${esc(rule.pattern)}</span> earlier because Direct lists run first.</div>` : ''}
+              <div class="insp-field">
+                <label>${rule.isApp ? 'Application' : 'Site or IP pattern'}</label>
+                <input type="text" class="${rule.isApp ? '' : 'mono'}" value="${esc(rule.pattern)}" ${rule.isApp ? 'readonly' : ''} data-insp-pattern="${list.id}:${rule.id}">
+              </div>
+              <div class="insp-field">
+                <label>List</label>
+                <select data-insp-move="${list.id}:${rule.id}">
+                  ${all.map((l) => `<option value="${l.id}" ${l.id === list.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}
+                </select>
+              </div>
+              ${!rule.isApp ? `
+                <div class="insp-field">
+                  <label>Match</label>
+                  <select data-set-match="${list.id}:${rule.id}">
+                    <option value="suffix" ${rule.match === 'suffix' ? 'selected' : ''}>Site and subdomains</option>
+                    <option value="exact" ${rule.match === 'exact' ? 'selected' : ''}>Exactly this host</option>
+                    <option value="wildcard" ${rule.match === 'wildcard' ? 'selected' : ''}>Wildcard pattern</option>
+                    <option value="ip" ${rule.match === 'ip' ? 'selected' : ''}>IP address / CIDR</option>
+                  </select>
+                </div>
+              ` : ''}
+              ${(rule.isApp || rule.match === 'ip') ? `
+                <div class="insp-field">
+                  <label>Protocol</label>
+                  <select data-set-net="${list.id}:${rule.id}">
+                    <option value="" ${!rule.network ? 'selected' : ''}>TCP + UDP</option>
+                    <option value="tcp" ${rule.network === 'tcp' ? 'selected' : ''}>TCP only</option>
+                    <option value="udp" ${rule.network === 'udp' ? 'selected' : ''}>UDP only</option>
+                  </select>
+                </div>
+              ` : ''}
+              <div class="insp-field">
+                <label>Exit override (pin)</label>
+                <select data-insp-pin="${list.id}:${rule.id}">
+                  <option value="" ${!rule.pin ? 'selected' : ''}>Use list route (${esc(resolveExit(list.target).name)})</option>
+                  ${Object.values(EXITS).map((ex) => `<option value="${ex.id}" ${rule.pin === ex.id ? 'selected' : ''}>Pin → ${esc(ex.name)}</option>`).join('')}
+                </select>
+              </div>
+              <div class="insp-field">
+                <label>Note</label>
+                <textarea placeholder="Why is this rule here?" data-insp-note="${list.id}:${rule.id}">${esc(rule.note || '')}</textarea>
+              </div>
+              <div class="insp-stat">
+                <div class="insp-stat-row"><span class="muted">Effective exit</span><strong>${esc(effExit.name)}</strong></div>
+                <div class="insp-stat-row"><span class="muted">Download</span><span>${fmtRate(rule.downK) || '0 B/s'}</span></div>
+                <div class="insp-stat-row"><span class="muted">Upload</span><span>${fmtRate(rule.upK) || '0 B/s'}</span></div>
+              </div>
+              <div class="insp-foot">
+                <button type="button" class="mac-btn ghost" data-toggle-rule-btn="${list.id}:${rule.id}">${rule.enabled ? 'Pause rule' : 'Resume rule'}</button>
+                <button type="button" class="mac-btn ghost" style="color:var(--bad-ink)" data-delete-rule="${list.id}:${rule.id}">Delete</button>
+              </div>
+            `;
+          })() : `<div class="muted">Select a rule to inspect or edit.</div>`}
+        </aside>
+      </div>
+    </div>
+  `;
+}
+
+/* =====================================================================
+   RENDER DIRECTION D: REFINED STACK + BY EXIT
+   ===================================================================== */
+function renderDirD() {
+  const { direct, regular, all } = orderedLists();
+  const q = state.search.trim().toLowerCase();
+  const maxDown = 620;
+
+  const renderCard = (list) => {
+    const exit = resolveExit(list.target);
+    const matchingRules = q ? list.rules.filter((r) => r.pattern.toLowerCase().includes(q) || list.name.toLowerCase().includes(q)) : list.rules;
+    if (q && !matchingRules.length) return '';
+    const isOpen = !!state.openLists[list.id] || !!q;
+    const total = listTotalDown(list);
+    const preview = !list.enabled
+      ? 'Paused'
+      : exit.status === 'bad'
+        ? `${exit.name} offline`
+        : listPreviewText(list);
+
+    return `
+      <section class="d-card ${isOpen ? 'is-open' : ''} ${list.enabled ? '' : 'is-paused'}">
+        <div class="d-card-head" data-toggle-open="${list.id}">
+          <svg style="width:12px;height:12px;color:var(--fg3);transform:${isOpen ? 'rotate(90deg)' : 'none'}"><use href="#ic-chev-r"/></svg>
+          <div class="d-card-name">
+            <span class="list-badge sm" style="background:${list.color}">${esc(list.name[0])}</span>
+            <strong>${esc(list.name)}</strong>
+            <span class="d-card-count">${list.rules.length}</span>
+            ${!isOpen ? `<span class="d-card-preview" style="${exit.status === 'bad' && list.enabled ? 'color:var(--bad-ink)' : ''}">${esc(preview)}</span>` : ''}
+          </div>
+          <div data-stop-prop>${renderRouteButton(list, 'inline-size:100%')}</div>
+          <div style="text-align:end">${renderRateInline(total, 0, true)}</div>
+          <div data-stop-prop><input type="checkbox" class="mac-switch" data-toggle-list="${list.id}" ${list.enabled ? 'checked' : ''}></div>
+          <button type="button" class="mac-btn ghost icon-only" data-stop-prop title="List options"><svg style="width:13px;height:13px"><use href="#ic-dots"/></svg></button>
+        </div>
+        ${isOpen ? `
+          <div class="d-cols">
+            <span></span><span>Site or app</span><span>Match</span><span>Protocol</span><span class="r">Traffic</span>
+          </div>
+          ${matchingRules.map((r) => {
+            const pct = r.enabled && list.enabled && r.downK ? Math.min(100, Math.max(8, Math.round((r.downK / maxDown) * 100))) : 0;
+            return `
+              <div class="d-row ${r.enabled && list.enabled ? '' : 'is-disabled'}">
+                <input type="checkbox" class="mac-cb" data-toggle-rule="${list.id}:${r.id}" ${r.enabled ? 'checked' : ''}>
+                <div class="a-pat-line" style="min-inline-size:0">
+                  ${r.isApp ? `<span class="app-glyph" style="background:${r.appBg}">${esc(r.appGlyph)}</span>` : ''}
+                  <span class="a-pat-txt ${r.isApp ? '' : 'mono'}">${esc(r.pattern)}</span>
+                  ${r.pin ? `<span class="tag pin"><svg style="width:9px;height:9px"><use href="#ic-pin"/></svg>${esc(EXITS[r.pin].name)}</span>` : ''}
+                  ${r.shadowedBy ? `<span class="tag warn">shadowed</span>` : ''}
+                  ${r.note ? `<span class="muted" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">— ${esc(r.note)}</span>` : ''}
+                </div>
+                <div>
+                  ${r.isApp ? `<span class="muted" style="font-size:11.5px">Application</span>` : `
+                    <select class="ghost-select ${r.match !== 'suffix' ? 'is-narrow' : ''}" data-set-match="${list.id}:${r.id}">
+                      <option value="suffix" ${r.match === 'suffix' ? 'selected' : ''}>subdomains</option>
+                      <option value="exact" ${r.match === 'exact' ? 'selected' : ''}>exact only</option>
+                      <option value="wildcard" ${r.match === 'wildcard' ? 'selected' : ''}>wildcard</option>
+                      <option value="ip" ${r.match === 'ip' ? 'selected' : ''}>IP range</option>
+                    </select>
+                  `}
+                </div>
+                <div>
+                  ${(r.isApp || r.match === 'ip') ? `
+                    <select class="ghost-select ${r.network ? 'is-narrow' : ''}" data-set-net="${list.id}:${r.id}">
+                      <option value="" ${!r.network ? 'selected' : ''}>TCP + UDP</option>
+                      <option value="tcp" ${r.network === 'tcp' ? 'selected' : ''}>TCP only</option>
+                      <option value="udp" ${r.network === 'udp' ? 'selected' : ''}>UDP only</option>
+                    </select>
+                  ` : `<span class="faint">—</span>`}
+                </div>
+                <div class="d-rate-bar">
+                  ${pct ? `<div class="micro-meter"><i style="width:${pct}%"></i></div>` : ''}
+                  ${renderRateInline(r.enabled && list.enabled ? r.downK : 0, r.enabled && list.enabled ? r.upK : 0, true)}
+                </div>
+              </div>
+            `;
+          }).join('')}
+          <form class="pipe-add" data-add-rule-form="${list.id}">
+            <input type="text" placeholder="Add site or IP to ${esc(list.name)}…">
+            <button type="submit" class="mac-btn">Add</button>
+            <button type="button" class="mac-btn ghost" data-add-app="${list.id}">App…</button>
+          </form>
+        ` : ''}
+      </section>
+    `;
+  };
+
+  const renderByExit = () => {
+    const exitIds = ['germany', 'netherlands', 'finland', 'office', 'direct'];
+    return `
+      <div class="d-group-heading">
+        <strong>Lists grouped by active exit</strong>
+        <span>Switch any list’s exit in place without leaving the overview</span>
+      </div>
+      <div class="exit-grid">
+        ${exitIds.map((exId) => {
+          const ex = EXITS[exId];
+          const bound = all.filter((l) => resolveExit(l.target).id === exId);
+          const isFallback = state.defaultExit === exId;
+          const totalDown = bound.reduce((s, l) => s + listTotalDown(l), 0);
+          return `
+            <div class="exit-bucket ${ex.status === 'bad' ? 'is-bad' : ''}">
+              <div class="eb-head">
+                <span class="dot ${dotClassForExit(ex)}"></span>
+                <strong>${esc(ex.name)}</strong>
+                ${isFallback ? `<span class="tag acc">Everything else</span>` : ''}
+                <span class="lat" style="${ex.status === 'bad' ? 'color:var(--bad-ink)' : 'color:var(--fg2)'}">${totalDown ? `${fmtRate(totalDown)} · ` : ''}${ex.status === 'bad' ? 'Offline' : (ex.latency ? `${ex.latency} ms` : 'Local')}</span>
+              </div>
+              <div class="eb-lists">
+                ${bound.map((l) => `
+                  <div class="eb-item" style="${l.enabled ? '' : 'opacity:0.55'}">
+                    <span class="list-badge sm" style="background:${l.color}">${esc(l.name[0])}</span>
+                    <strong style="flex:1;font-weight:600">${esc(l.name)}</strong>
+                    <span class="muted num" style="font-size:11px">${l.rules.length} rules</span>
+                    <button type="button" class="mac-btn ghost" data-open-exit="${l.id}" style="block-size:21px;font-size:11px;padding-inline:6px">Move ▾</button>
+                  </div>
+                `).join('') || `<div class="faint" style="font-size:11.5px;padding:4px 2px">${isFallback ? 'Receives all unmatched traffic' : 'No lists currently routed here'}</div>`}
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  };
+
+  return `
+    <div class="dir-d">
+      <div class="d-topbar">
+        <h2>Rules</h2>
+        <div class="d-seg" role="group" aria-label="Grouping mode">
+          <button type="button" data-d-mode="priority" aria-pressed="${state.viewModeD === 'priority'}">By priority</button>
+          <button type="button" data-d-mode="exit" aria-pressed="${state.viewModeD === 'exit'}">By exit</button>
+        </div>
+        <div class="mac-search" style="inline-size:210px">
+          <svg><use href="#ic-search"/></svg>
+          <input type="text" data-search-input value="${esc(state.search)}" placeholder="Search sites and apps…">
+          ${q ? `<button type="button" class="clear-btn" data-clear-search>×</button>` : ''}
+        </div>
+        <button type="button" class="mac-btn" data-toggle-recent><svg style="width:13px;height:13px"><use href="#ic-clock"/></svg>Recent (${state.recent.length})</button>
+        <button type="button" class="mac-btn primary" data-new-list><svg style="width:12px;height:12px"><use href="#ic-plus"/></svg>New list</button>
+      </div>
+
+      <div class="d-scroll">
+        ${state.viewModeD === 'exit' ? renderByExit() : `
+          ${direct.length ? `
+            <div>
+              <div class="d-group-heading"><strong>Direct exceptions</strong><span>Checked first — always bypass tunnels</span></div>
+              <div class="d-stack">${direct.map(renderCard).join('')}</div>
+            </div>
+          ` : ''}
+          <div>
+            <div class="d-group-heading"><strong>Rule lists</strong><span>Matched from top to bottom</span></div>
+            <div class="d-stack">${regular.map(renderCard).join('')}</div>
+          </div>
+          <div>
+            <div class="d-group-heading"><strong>Fallback</strong><span>Evaluated last</span></div>
+            <div class="pipe-fallback-card">
+              <div style="flex:1">
+                <strong style="font-size:13px">Everything else</strong>
+                <span class="muted" style="font-size:11.5px;margin-inline-start:8px">Sites and apps not matched by any list above</span>
+              </div>
+              ${renderFallbackButton('inline-size:168px')}
+            </div>
+          </div>
+        `}
+      </div>
+    </div>
+  `;
+}
+
+/* =====================================================================
+   POPUPS (Exit selector & Recent popover)
+   ===================================================================== */
+function openExitMenu(anchorEl, targetId) {
+  const menu = document.getElementById('exit-menu');
+  const win = document.getElementById('mac-window');
+  const isDefault = targetId === '__default__';
+  const list = isDefault ? null : state.lists.find((l) => l.id === targetId);
+  const currentExit = isDefault ? EXITS[state.defaultExit] : resolveExit(list.target);
+  const followsDefault = !isDefault && list.target.type === 'default';
+
+  const groups = Object.values(EXITS).filter((e) => e.kind === 'group');
+  const tunnels = Object.values(EXITS).filter((e) => e.kind === 'tunnel');
+
+  const itemBtn = (ex) => {
+    const sel = !followsDefault && currentExit.id === ex.id;
+    return `
+      <button type="button" class="pm-item ${ex.status === 'bad' ? 'is-offline' : ''}" data-pick-exit="${targetId}:${ex.id}">
+        <span class="ck">${sel ? '✓' : ''}</span>
+        <span class="dot ${dotClassForExit(ex)}"></span>
+        <span>${esc(ex.name)}</span>
+        <span class="pm-sub">${ex.status === 'bad' ? ex.error : (ex.member ? `${ex.member} · ${ex.latency}ms` : '')}</span>
+      </button>
+    `;
+  };
+
+  menu.innerHTML = `
+    <div class="pm-head">Groups</div>
+    ${groups.map(itemBtn).join('')}
+    <div class="pm-sep"></div>
+    <div class="pm-head">Tunnels</div>
+    ${tunnels.map(itemBtn).join('')}
+    <div class="pm-sep"></div>
+    ${itemBtn(EXITS.direct)}
+    ${!isDefault ? `
+      <button type="button" class="pm-item" data-pick-exit="${targetId}:__follow__">
+        <span class="ck">${followsDefault ? '✓' : ''}</span>
+        <span class="dot ok" style="opacity:0.4"></span>
+        <span>Same as Everything else</span>
+        <span class="pm-sub">${esc(EXITS[state.defaultExit].name)}</span>
+      </button>
+    ` : ''}
+  `;
+
+  menu.hidden = false;
+  const winRect = win.getBoundingClientRect();
+  const rect = anchorEl.getBoundingClientRect();
+  let top = rect.bottom - winRect.top + 4;
+  let left = rect.right - winRect.left - 256;
+  if (left < 12) left = 12;
+  if (top + 280 > winRect.height) top = Math.max(36, rect.top - winRect.top - 260);
+  menu.style.insetBlockStart = `${top}px`;
+  menu.style.insetInlineStart = `${left}px`;
+}
+
+function toggleRecentPopover() {
+  const pop = document.getElementById('recent-popover');
+  if (!pop.hidden) { pop.hidden = true; return; }
+  pop.innerHTML = `
+    <div class="rp-head">
+      <span>Recent unmatched sites (5 min)</span>
+      <button type="button" class="mac-btn ghost" data-close-recent>Done</button>
+    </div>
+    ${state.recent.map((rec) => `
+      <div class="rp-row">
+        <span class="rp-host mono">${esc(rec.host)}</span>
+        <span class="muted" style="font-size:11px">${esc(rec.app)}</span>
+        <button type="button" class="mac-btn" data-add-recent="${rec.id}" style="block-size:21px;font-size:11px">+ AI Services</button>
+      </div>
+    `).join('') || `<div class="muted" style="font-size:12px">No new sites in the last 5 minutes.</div>`}
+  `;
+  pop.hidden = false;
+}
+
+/* =====================================================================
+   MAIN RENDER & EVENTS
+   ===================================================================== */
+function renderBrief() {
+  const b = BRIEFS[state.dir];
+  document.getElementById('dir-brief').innerHTML = `
+    <div>
+      <h1>${esc(b.title)}</h1>
+      <p>${esc(b.desc)}</p>
+    </div>
+    <div class="brief-meta">
+      <div><b>Wins:</b> ${esc(b.strength)}</div>
+      <div><b>Tradeoff:</b> ${esc(b.tradeoff)}</div>
+      <div><b>Native fit:</b> ${esc(b.native)}</div>
+    </div>
+  `;
+}
+
+function render() {
+  const activeEl = document.activeElement;
+  const restoreSearch = activeEl?.hasAttribute('data-search-input');
+  const selStart = restoreSearch ? activeEl.selectionStart : null;
+
+  renderBrief();
+  const main = document.getElementById('win-main');
+  if (state.dir === 'a') main.innerHTML = renderDirA();
+  else if (state.dir === 'b') main.innerHTML = renderDirB();
+  else if (state.dir === 'c') main.innerHTML = renderDirC();
+  else main.innerHTML = renderDirD();
+
+  if (restoreSearch) {
+    const inp = main.querySelector('[data-search-input]');
+    if (inp) { inp.focus(); if (selStart != null) inp.setSelectionRange(selStart, selStart); }
+  }
+}
+
+function setDirection(dir) {
+  state.dir = dir;
+  document.getElementById('exit-menu').hidden = true;
+  document.getElementById('recent-popover').hidden = true;
+  document.querySelectorAll('.dir-tab').forEach((t) => {
+    t.setAttribute('aria-selected', String(t.dataset.dir === dir));
+  });
+  render();
+}
+
+function setTheme(theme) {
+  state.theme = theme;
+  document.getElementById('mac-window').dataset.appearance = theme;
+  document.querySelector('meta[name="color-scheme"]').content = theme;
+  document.querySelectorAll('[data-theme]').forEach((b) => {
+    b.setAttribute('aria-pressed', String(b.dataset.theme === theme));
+  });
+}
+
+function setWidth(w) {
+  state.width = w;
+  document.getElementById('mac-window').style.setProperty('--win-width', `${w}px`);
+  document.querySelectorAll('[data-width]').forEach((b) => {
+    b.setAttribute('aria-pressed', String(Number(b.dataset.width) === w));
+  });
+}
+
+// Studio bar handlers
+const dirTabs = [...document.querySelectorAll('.dir-tab')];
+dirTabs.forEach((tab, idx) => {
+  tab.addEventListener('click', () => setDirection(tab.dataset.dir));
+  tab.addEventListener('keydown', (e) => {
+    let next = -1;
+    if (e.key === 'ArrowRight') next = (idx + 1) % dirTabs.length;
+    else if (e.key === 'ArrowLeft') next = (idx - 1 + dirTabs.length) % dirTabs.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = dirTabs.length - 1;
+    if (next !== -1) {
+      e.preventDefault();
+      dirTabs[next].focus();
+      setDirection(dirTabs[next].dataset.dir);
+    }
+  });
+});
+document.querySelectorAll('[data-theme]').forEach((btn) => {
+  btn.addEventListener('click', () => setTheme(btn.dataset.theme));
+});
+document.querySelectorAll('[data-width]').forEach((btn) => {
+  btn.addEventListener('click', () => setWidth(Number(btn.dataset.width)));
+});
+
+document.addEventListener('keydown', (e) => {
+  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+  if (e.key === '1') setDirection('a');
+  if (e.key === '2') setDirection('b');
+  if (e.key === '3') setDirection('c');
+  if (e.key === '4') setDirection('d');
+  if (e.key === 'Escape') {
+    document.getElementById('exit-menu').hidden = true;
+    document.getElementById('recent-popover').hidden = true;
+  }
+});
+
+// Delegated interactions inside the macOS window
+const macWin = document.getElementById('mac-window');
+
+macWin.addEventListener('click', (e) => {
+  const exitBtn = e.target.closest('[data-open-exit]');
+  if (exitBtn) {
+    e.stopPropagation();
+    openExitMenu(exitBtn, exitBtn.dataset.openExit);
+    return;
+  }
+
+  const pickExit = e.target.closest('[data-pick-exit]');
+  if (pickExit) {
+    const [targetId, exitId] = pickExit.dataset.pickExit.split(':');
+    document.getElementById('exit-menu').hidden = true;
+    if (targetId === '__default__') {
+      const prev = state.defaultExit;
+      state.defaultExit = exitId;
+      showUndo(`Everything else now goes via ${EXITS[exitId].name}`, () => { state.defaultExit = prev; render(); });
+    } else {
+      const list = state.lists.find((l) => l.id === targetId);
+      if (list) {
+        const prev = { ...list.target };
+        list.target = exitId === '__follow__' ? { type: 'default' } : { type: 'exit', id: exitId };
+        const destName = exitId === '__follow__' ? `Everything else (${EXITS[state.defaultExit].name})` : EXITS[exitId].name;
+        showUndo(`${list.name} now goes via ${destName}`, () => { list.target = prev; render(); });
+      }
+    }
+    render();
+    return;
+  }
+
+  if (!e.target.closest('#exit-menu')) document.getElementById('exit-menu').hidden = true;
+  if (!e.target.closest('#recent-popover') && !e.target.closest('[data-toggle-recent]')) {
+    document.getElementById('recent-popover').hidden = true;
+  }
+
+  if (e.target.closest('[data-toggle-recent]')) { toggleRecentPopover(); return; }
+  if (e.target.closest('[data-close-recent]')) { document.getElementById('recent-popover').hidden = true; return; }
+
+  const addRec = e.target.closest('[data-add-recent]');
+  if (addRec) {
+    const idx = state.recent.findIndex((r) => r.id === addRec.dataset.addRecent);
+    if (idx !== -1) {
+      const rec = state.recent.splice(idx, 1)[0];
+      const ai = state.lists.find((l) => l.id === 'ai') || state.lists[0];
+      ai.rules.push({ id: 'r-' + Date.now(), pattern: rec.host, match: 'suffix', network: null, pin: null, enabled: true, note: `Added from ${rec.app}`, downK: 0, upK: 0 });
+      showUndo(`Added ${rec.host} to ${ai.name}`, () => { ai.rules.pop(); state.recent.splice(idx, 0, rec); render(); });
+      if (!document.getElementById('recent-popover').hidden) {
+        document.getElementById('recent-popover').hidden = true;
+        toggleRecentPopover();
+      }
+      render();
+    }
+    return;
+  }
+
+  if (e.target.closest('[data-clear-search]')) { state.search = ''; render(); return; }
+
+  const selList = e.target.closest('[data-select-list]');
+  if (selList) { state.selectedListId = selList.dataset.selectList; state.search = ''; render(); return; }
+
+  const filterC = e.target.closest('[data-filter-c]');
+  if (filterC) { state.filterListC = filterC.dataset.filterC; render(); return; }
+
+  const dMode = e.target.closest('[data-d-mode]');
+  if (dMode) { state.viewModeD = dMode.dataset.dMode; render(); return; }
+
+  const togRuleBtn = e.target.closest('[data-toggle-rule-btn]');
+  if (togRuleBtn) {
+    const [lid, rid] = togRuleBtn.dataset.toggleRuleBtn.split(':');
+    const r = state.lists.find((l) => l.id === lid)?.rules.find((x) => x.id === rid);
+    if (r) { r.enabled = !r.enabled; render(); }
+    return;
+  }
+
+  const delBtn = e.target.closest('[data-delete-rule]');
+  if (delBtn) {
+    const [lid, rid] = delBtn.dataset.deleteRule.split(':');
+    const list = state.lists.find((l) => l.id === lid);
+    const idx = list?.rules.findIndex((r) => r.id === rid) ?? -1;
+    if (idx !== -1) {
+      const removed = list.rules.splice(idx, 1)[0];
+      showUndo(`Deleted ${removed.pattern}`, () => { list.rules.splice(idx, 0, removed); state.selectedRuleId = removed.id; render(); });
+      render();
+    }
+    return;
+  }
+
+  const addApp = e.target.closest('[data-add-app]');
+  if (addApp) {
+    const list = state.lists.find((l) => l.id === addApp.dataset.addApp);
+    if (list) {
+      list.rules.push({ id: 'r-' + Date.now(), pattern: 'Slack', isApp: true, appBg: '#4a154b', appGlyph: 'S', match: 'app', network: null, pin: null, enabled: true, note: '', downK: 14, upK: 2.1 });
+      render();
+    }
+    return;
+  }
+
+  if (e.target.closest('[data-new-list]')) {
+    const name = prompt('New list name (e.g. Notion):');
+    if (name && name.trim()) {
+      const id = 'list-' + Date.now();
+      state.lists.unshift({ id, name: name.trim(), color: '#0ea5e9', target: { type: 'exit', id: 'germany' }, enabled: true, rules: [] });
+      state.selectedListId = id;
+      state.openLists[id] = true;
+      render();
+    }
+    return;
+  }
+
+  if (e.target.closest('[data-stop-prop]')) return;
+
+  const selRule = e.target.closest('[data-select-rule]');
+  if (selRule) { state.selectedRuleId = selRule.dataset.selectRule; render(); return; }
+
+  const togOpen = e.target.closest('[data-toggle-open]');
+  if (togOpen) {
+    const id = togOpen.dataset.toggleOpen;
+    state.openLists[id] = !state.openLists[id];
+    render();
+  }
+});
+
+macWin.addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.dataset.toggleList) {
+    const list = state.lists.find((l) => l.id === t.dataset.toggleList);
+    if (list) { list.enabled = t.checked; render(); }
+  } else if (t.dataset.toggleRule) {
+    const [lid, rid] = t.dataset.toggleRule.split(':');
+    const r = state.lists.find((l) => l.id === lid)?.rules.find((x) => x.id === rid);
+    if (r) { r.enabled = t.type === 'checkbox' ? t.checked : !r.enabled; render(); }
+  } else if (t.dataset.setMatch) {
+    const [lid, rid] = t.dataset.setMatch.split(':');
+    const r = state.lists.find((l) => l.id === lid)?.rules.find((x) => x.id === rid);
+    if (r) { r.match = t.value; render(); }
+  } else if (t.dataset.setNet) {
+    const [lid, rid] = t.dataset.setNet.split(':');
+    const r = state.lists.find((l) => l.id === lid)?.rules.find((x) => x.id === rid);
+    if (r) { r.network = t.value || null; render(); }
+  } else if (t.dataset.inspPin) {
+    const [lid, rid] = t.dataset.inspPin.split(':');
+    const r = state.lists.find((l) => l.id === lid)?.rules.find((x) => x.id === rid);
+    if (r) { r.pin = t.value || null; render(); }
+  } else if (t.dataset.inspMove) {
+    const [lid, rid] = t.dataset.inspMove.split(':');
+    const src = state.lists.find((l) => l.id === lid);
+    const dst = state.lists.find((l) => l.id === t.value);
+    const idx = src?.rules.findIndex((x) => x.id === rid) ?? -1;
+    if (src && dst && idx !== -1 && src !== dst) {
+      const [moved] = src.rules.splice(idx, 1);
+      dst.rules.push(moved);
+      render();
+    }
+  } else if (t.dataset.inspPattern) {
+    const [lid, rid] = t.dataset.inspPattern.split(':');
+    const r = state.lists.find((l) => l.id === lid)?.rules.find((x) => x.id === rid);
+    if (r && t.value.trim()) { r.pattern = t.value.trim(); render(); }
+  } else if (t.dataset.inspNote) {
+    const [lid, rid] = t.dataset.inspNote.split(':');
+    const r = state.lists.find((l) => l.id === lid)?.rules.find((x) => x.id === rid);
+    if (r) { r.note = t.value.trim(); render(); }
+  }
+});
+
+macWin.addEventListener('input', (e) => {
+  if (e.target.hasAttribute('data-search-input')) {
+    state.search = e.target.value;
+    render();
+  }
+});
+
+macWin.addEventListener('submit', (e) => {
+  const form = e.target.closest('[data-add-rule-form]');
+  if (!form) return;
+  e.preventDefault();
+  const inp = form.querySelector('input');
+  const val = inp.value.trim();
+  if (!val) return;
+  const list = state.lists.find((l) => l.id === form.dataset.addRuleForm);
+  if (list) {
+    const isIp = /^\d+\.\d+\.\d+\.\d+(\/\d+)?$/.test(val);
+    list.rules.push({
+      id: 'r-' + Date.now(),
+      pattern: val,
+      match: isIp ? 'ip' : (val.includes('*') ? 'wildcard' : 'suffix'),
+      network: null,
+      pin: null,
+      enabled: true,
+      note: '',
+      downK: 0,
+      upK: 0
+    });
+    render();
+  }
+});
+
+document.getElementById('undo-btn').addEventListener('click', () => {
+  if (state.undo?.revertFn) state.undo.revertFn();
+  document.getElementById('undo-toast').hidden = true;
+  state.undo = null;
+});
+
+const params = new URLSearchParams(location.search);
+if (['a', 'b', 'c', 'd'].includes(params.get('dir'))) state.dir = params.get('dir');
+if (params.get('mode') === 'exit') state.viewModeD = 'exit';
+if (params.get('q')) state.search = params.get('q');
+if (params.get('width') === '880') setWidth(880);
+else setWidth(980);
+setTheme(params.get('theme') === 'light' ? 'light' : 'dark');
+setDirection(state.dir);
+</script>
+</body>
+</html>

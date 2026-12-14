@@ -18,23 +18,32 @@ const ruleListColors = <Color>[
   Color(0xff68717a),
 ];
 
+Color ruleListColor(RuleList list) =>
+    ruleListColors[(list.color ??
+            list.name.codeUnits.fold(0, (a, b) => a + b) % 8)
+        .clamp(0, ruleListColors.length - 1)];
+
 class RuleListBadge extends StatelessWidget {
-  const RuleListBadge(this.list, {super.key});
+  const RuleListBadge(this.list, {this.size = 20, this.radius = 4, super.key});
   final RuleList list;
+  final double size;
+  final double radius;
   @override
   Widget build(BuildContext context) => Container(
-    width: 20,
-    height: 20,
+    width: size,
+    height: size,
     alignment: Alignment.center,
     decoration: BoxDecoration(
-      color:
-          ruleListColors[list.color ??
-              list.name.codeUnits.fold(0, (a, b) => a + b) % 8],
-      borderRadius: BorderRadius.circular(4),
+      color: ruleListColor(list),
+      borderRadius: BorderRadius.circular(radius),
     ),
     child: Text(
-      list.name.characters.first.toUpperCase(),
-      style: const TextStyle(color: Colors.white, fontSize: 11),
+      list.name.isEmpty ? 'L' : list.name.characters.first.toUpperCase(),
+      style: TextStyle(
+        color: Colors.white,
+        fontSize: size * 0.52,
+        fontWeight: FontWeight.w600,
+      ),
     ),
   );
 }
@@ -46,12 +55,14 @@ class RuleRouteMenu extends StatelessWidget {
     required this.value,
     required this.onChanged,
     this.followDefault = true,
+    this.maxWidth = 210,
     super.key,
   });
   final AppModel model;
   final RuleListTarget value;
   final ValueChanged<RuleListTarget> onChanged;
   final bool followDefault;
+  final double maxWidth;
 
   Widget _label(RuleListTarget binding) {
     final detail = model.listTargetDetail(binding);
@@ -73,7 +84,7 @@ class RuleRouteMenu extends StatelessWidget {
     );
     final tunnels = model.store.tunnels;
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 210),
+      constraints: BoxConstraints(maxWidth: maxWidth),
       child: DropDownButton(
         key: key,
         title: Flexible(child: _label(value)),

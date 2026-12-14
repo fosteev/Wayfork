@@ -1,11 +1,12 @@
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wayfork/app/model/app_alert.dart';
 import 'package:wayfork/app/ui/app_navigation.dart';
 import 'package:wayfork/app/ui/pages/rules_page.dart';
 import 'package:wayfork/core/app/running_app.dart';
+import 'package:wayfork/core/ipc/payloads.dart';
+import 'package:wayfork/core/ipc/service_connection.dart';
 import 'package:wayfork/core/model/rule.dart';
 import 'package:wayfork/core/model/store.dart';
 import 'package:wayfork/core/secrets/secret_store.dart';
@@ -15,7 +16,7 @@ import '../fakes.dart';
 import '../lifecycle_fakes.dart';
 import 'ui_harness.dart';
 
-/// The page with the two halves of its "Application…" — the running apps it
+/// The page with the two halves of its "App…" — the running apps it
 /// lists and the file dialog behind *Browse…* — and the actions it emits.
 ({
   Widget widget,
@@ -24,10 +25,6 @@ import 'ui_harness.dart';
   List<AppAction> performed,
 })
 page(Harness app, AppNavigator navigator, {FakeRunningApps? apps}) {
-  app.model.listPreferences.initialized = true;
-  app.model.listPreferences.expanded.addAll(
-    app.model.store.lists.map((l) => l.id),
-  );
   final picker = FakeFilePicker();
   final running = apps ?? FakeRunningApps();
   final performed = <AppAction>[];
@@ -43,16 +40,14 @@ page(Harness app, AppNavigator navigator, {FakeRunningApps? apps}) {
   );
 }
 
-/// The group order on screen: Direct, then the tunnels of the store.
-Future<void> openGroupMenu(WidgetTester tester, int group, String item) async {
-  await tester.ensureVisible(find.text('Add site or app').at(group));
-  await tester.tap(find.text('Add site or app').at(group));
+Future<void> quickAdd(WidgetTester tester, String text) async {
+  await tester.enterText(find.byKey(const ValueKey('quick-add-input')), text);
   await tester.pumpAndSettle();
-  await tester.tap(find.text(item));
+  await tester.testTextInput.receiveAction(TextInputAction.done);
   await tester.pumpAndSettle();
 }
 
-Future<void> submit(WidgetTester tester, String text) async {
+Future<void> submitEditor(WidgetTester tester, String text) async {
   await tester.enterText(find.byType(RuleEditor).first, text);
   await tester.pumpAndSettle();
   await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -60,66 +55,85 @@ Future<void> submit(WidgetTester tester, String text) async {
 }
 
 void main() {
-  testWidgets('purpose lists follow user order with a separate default line', (
+  testWidgets(
+    'Split Workspace lists follow priority order with a pinned fallback footer',
+    (tester) async {
+      final app = await boot(tester);
+      await tester.pumpWidget(page(app, AppNavigator()).widget);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Everything else'), findsOneWidget);
+      expect(find.text('Fallback'), findsOneWidget);
+      expect(find.text('Priority lists'), findsOneWidget);
+      expect(find.text('Recent sites'), findsOneWidget);
+
+      final workRail = find.byKey(
+        ValueKey('rail-list-${app.model.store.lists[0].id}'),
+      );
+      final homeRail = find.byKey(
+        ValueKey('rail-list-${app.model.store.lists[1].id}'),
+      );
+      expect(
+        tester.getTopLeft(workRail).dy,
+        lessThan(tester.getTopLeft(homeRail).dy),
+      );
+      // First list (Work) is selected by default and shows its rules.
+      expect(find.text('example.com'), findsOneWidget);
+      expect(find.text('api.internal.example.com'), findsOneWidget);
+      // Selecting Home shows its wildcard rule.
+      await tester.tap(homeRail);
+      await tester.pumpAndSettle();
+      expect(find.text('*.cdn.example.com'), findsOneWidget);
+      expect(find.text('wildcard'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'quick-add adds an inherited rule at the end of the chosen list',
+    (tester) async {
+      final app = await boot(tester);
+      await tester.pumpWidget(page(app, AppNavigator()).widget);
+      await tester.pumpAndSettle();
+
+      // Select Home in the rail.
+      await tester.tap(
+        find.byKey(ValueKey('rail-list-${app.model.store.lists[1].id}')),
+      );
+      await tester.pumpAndSettle();
+
+      await quickAdd(tester, 'shop.example.com');
+
+      final rule = app.model.store.rulesForTunnel(app.sample.home.id).last;
+      expect(rule.pattern, 'shop.example.com');
+      expect(rule.match, RuleMatch.suffix);
+      await tester.pump(const Duration(milliseconds: 100));
+    },
+  );
+
+  testWidgets('quick-add refuses an invalid pattern and shows the reason', (
     tester,
   ) async {
     final app = await boot(tester);
     await tester.pumpWidget(page(app, AppNavigator()).widget);
     await tester.pumpAndSettle();
-    expect(find.text('Everything else'), findsOneWidget);
-    expect(find.text('Not via any tunnel'), findsNothing);
-    expect(
-      tester.getTopLeft(find.text('Work').first).dy,
-      lessThan(tester.getTopLeft(find.text('Home').first).dy),
-    );
-    expect(find.text('example.com'), findsOneWidget);
-    expect(find.text('*.cdn.example.com'), findsOneWidget);
-    expect(find.text('pattern'), findsOneWidget);
-  });
 
-  testWidgets('Site adds an inherited rule at the end of its list', (
-    tester,
-  ) async {
-    final app = await boot(tester);
-    await tester.pumpWidget(page(app, AppNavigator()).widget);
-    await tester.pumpAndSettle();
-
-    await openGroupMenu(tester, 1, 'Site');
-    expect(find.byType(RuleEditor), findsOneWidget);
-    await submit(tester, 'shop.example.com');
-
-    final rule = app.model.store.rulesForTunnel(app.sample.home.id).last;
-    expect(rule.pattern, 'shop.example.com');
-    expect(rule.match, RuleMatch.suffix);
-    expect(find.byType(RuleEditor), findsNothing, reason: 'the row committed');
-    await tester.pump(const Duration(milliseconds: 100));
-  });
-
-  testWidgets('a pattern the model refuses keeps the editor and says why', (
-    tester,
-  ) async {
-    final app = await boot(tester);
-    await tester.pumpWidget(page(app, AppNavigator()).widget);
-    await tester.pumpAndSettle();
-
-    await openGroupMenu(tester, 0, 'Site');
-    await submit(tester, 'not a domain');
+    await quickAdd(tester, 'not a domain');
 
     expect(find.text('Not a valid domain'), findsOneWidget);
-    expect(find.byType(RuleEditor), findsOneWidget);
     expect(app.model.store.exceptions, isEmpty);
   });
 
-  testWidgets('the match follows what is typed', (tester) async {
+  testWidgets('quick-add infers wildcard and IP match live', (tester) async {
     final app = await boot(tester);
     await tester.pumpWidget(page(app, AppNavigator()).widget);
     await tester.pumpAndSettle();
 
-    await openGroupMenu(tester, 0, 'Site');
-    await tester.enterText(find.byType(RuleEditor), '*.shop.example.com');
+    await tester.enterText(
+      find.byKey(const ValueKey('quick-add-input')),
+      '*.shop.example.com',
+    );
     await tester.pumpAndSettle();
-    // Suffix, Exact, Wildcard and IP are the options; the editor picked one.
-    expect(find.text('pattern'), findsNWidgets(2), reason: 'row and editor');
+    expect(find.text('wildcard'), findsOneWidget, reason: 'live match badge');
 
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
@@ -127,12 +141,31 @@ void main() {
       app.model.store.rulesForTunnel(app.sample.work.id).last.match,
       RuleMatch.wildcard,
     );
+
+    await tester.enterText(
+      find.byKey(const ValueKey('quick-add-input')),
+      '203.0.113.0/24',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('IP range'), findsOneWidget);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    final ipRule = app.model.store.rulesForTunnel(app.sample.work.id).last;
+    expect(ipRule.match, RuleMatch.ip);
+    expect(ipRule.network, isNull);
     await tester.pump(const Duration(milliseconds: 100));
   });
 
-  testWidgets('a double click edits the pattern in place', (tester) async {
+  testWidgets('double-click edits a pattern in place and notes use a dialog', (
+    tester,
+  ) async {
     final app = await boot(tester);
     await tester.pumpWidget(page(app, AppNavigator()).widget);
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(ValueKey('rail-list-${app.model.store.lists[1].id}')),
+    );
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('news.example.org'));
@@ -141,72 +174,139 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(RuleEditor), findsOneWidget);
 
-    await submit(tester, 'press.example.org');
+    await submitEditor(tester, 'press.example.org');
     expect(
       app.model.store.rules.map((rule) => rule.pattern),
       contains('press.example.org'),
     );
+
+    // Add a note through the row context menu dialog.
+    await tester.tap(find.text('press.example.org'), buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add note…'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(ContentDialog),
+        matching: find.byType(TextBox),
+      ),
+      'Editorial site',
+    );
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Editorial site'), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 100));
   });
 
-  testWidgets('search narrows the rows and the header counts them', (
-    tester,
-  ) async {
-    final app = await boot(tester);
-    await tester.pumpWidget(page(app, AppNavigator()).widget);
-    await tester.pumpAndSettle();
-
-    await tester.enterText(
-      find.widgetWithText(TextBox, 'Search sites and apps'),
-      'cdn',
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text('*.cdn.example.com'), findsOneWidget);
-    expect(find.text('news.example.org'), findsNothing);
-    expect(find.text('1 shown'), findsOneWidget);
-  });
-
-  testWidgets('the chips report paused, shadowed and a disabled tunnel', (
-    tester,
-  ) async {
-    final sample = SampleStore();
-    final destination = sample.store.ensureList(const RuleTargetDirect());
-    final store = destination.store.copyWith(
-      tunnels: [
-        sample.work,
-        sample.home,
-        sample.lab.copyWith(isEnabled: false),
-      ],
-      rules: [
-        // An exception with the same pattern shadows the tunnel rule below.
-        Rule(
-          pattern: 'example.com',
-          target: const RuleTargetDirect(),
-          listID: destination.listID,
-        ),
-        ...sample.store.rules,
-      ],
-    );
-    final app = await boot(tester, store: store);
-    await tester.runAsync(() async {
-      await app.secrets.write(
-        sampleOpenVPNConfig,
-        SecretKey(SecretKind.ovpn, sample.work.id),
+  testWidgets(
+    'search shows flat cross-list matches and a Route Trace verdict card',
+    (tester) async {
+      final sample = SampleStore();
+      final direct = sample.store.ensureList(const RuleTargetDirect());
+      final store = direct.store.copyWith(
+        rules: [
+          Rule(
+            pattern: 'example.com',
+            target: const RuleTargetDirect(),
+            listID: direct.listID,
+          ),
+          ...sample.store.rules,
+        ],
       );
-      await app.model.recomputeMissingSecrets();
-    });
-    await tester.pumpWidget(page(app, AppNavigator()).widget);
-    await tester.pumpAndSettle();
+      final app = await boot(tester, store: store);
+      await tester.runAsync(() async {
+        await app.secrets.write(
+          sampleOpenVPNConfig,
+          SecretKey(SecretKind.ovpn, sample.work.id),
+        );
+        await app.model.recomputeMissingSecrets();
+      });
+      await tester.pumpWidget(page(app, AppNavigator()).widget);
+      await tester.pumpAndSettle();
 
-    expect(find.text('paused'), findsOneWidget, reason: 'old.example.com');
-    expect(find.text('Never used — Direct → example.com wins'), findsOneWidget);
-    expect(find.text('paused — Lab is off'), findsOneWidget);
-  });
+      // Plain word: flat search without a Route Trace verdict.
+      await tester.enterText(find.byKey(const ValueKey('rules-search')), 'cdn');
+      await tester.pumpAndSettle();
+      expect(find.text('Search & Route Trace'), findsOneWidget);
+      expect(find.text('*.cdn.example.com'), findsOneWidget);
+      expect(find.text('news.example.org'), findsNothing);
+      expect(find.text('1 matching rule for “cdn”'), findsOneWidget);
 
-  testWidgets('Application… adds the app picked from the running ones', (
-    tester,
-  ) async {
+      // Concrete host: Route Trace shows Direct winning and Work shadowed.
+      await tester.enterText(
+        find.byKey(const ValueKey('rules-search')),
+        'sub.example.com',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('sub.example.com'), findsAtLeastNWidgets(2));
+      expect(
+        find.textContaining('Matched example.com (subdomains).'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Later match in Work is shadowed.'),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'diagnostics show paused, Shadowed by + Show jump, and disabled tunnel',
+    (tester) async {
+      final sample = SampleStore();
+      final destination = sample.store.ensureList(const RuleTargetDirect());
+      final store = destination.store.copyWith(
+        tunnels: [
+          sample.work,
+          sample.home,
+          sample.lab.copyWith(isEnabled: false),
+        ],
+        rules: [
+          Rule(
+            pattern: 'example.com',
+            target: const RuleTargetDirect(),
+            listID: destination.listID,
+          ),
+          ...sample.store.rules,
+        ],
+      );
+      final app = await boot(tester, store: store);
+      await tester.runAsync(() async {
+        await app.secrets.write(
+          sampleOpenVPNConfig,
+          SecretKey(SecretKind.ovpn, sample.work.id),
+        );
+        await app.model.recomputeMissingSecrets();
+      });
+      await tester.pumpWidget(page(app, AppNavigator()).widget);
+      await tester.pumpAndSettle();
+
+      // Direct list is in Direct first at top of rail; select Work to inspect its diagnostics.
+      final workList = app.model.store.lists.firstWhere(
+        (l) => l.name == 'Work',
+      );
+      await tester.tap(find.byKey(ValueKey('rail-list-${workList.id}')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('paused'), findsOneWidget, reason: 'old.example.com');
+      expect(find.text('Shadowed by Direct'), findsOneWidget);
+      expect(find.text('Show →'), findsOneWidget);
+
+      // Clicking Show → jumps straight to the winning Direct list.
+      await tester.tap(find.text('Show →'));
+      await tester.pumpAndSettle();
+      expect(find.text('Direct · checked first · 1 rule'), findsOneWidget);
+
+      // Selecting Lab shows the disabled-tunnel diagnostic.
+      final labList = app.model.store.lists.firstWhere((l) => l.name == 'Lab');
+      await tester.tap(find.byKey(ValueKey('rail-list-${labList.id}')));
+      await tester.pumpAndSettle();
+      expect(find.text('paused — Lab is off'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+    },
+  );
+
+  testWidgets('App… adds the app picked from running apps', (tester) async {
     final app = await boot(tester);
     final view = page(
       app,
@@ -225,7 +325,8 @@ void main() {
 
     await tester.pumpWidget(view.widget);
     await tester.pumpAndSettle();
-    await openGroupMenu(tester, 0, 'Application…');
+    await tester.tap(find.byKey(const ValueKey('quick-add-app')));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Example'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add Rule'));
@@ -238,14 +339,19 @@ void main() {
     expect(rule.match, RuleMatch.app);
     expect(rule.pattern, r'C:\Program Files\Example\example.exe');
     expect(find.text('example'), findsOneWidget, reason: 'the name, not path');
-    expect(find.text('the app'), findsOneWidget);
+    expect(find.text('TCP + UDP'), findsOneWidget);
     expect(find.text('not found'), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 100));
   });
 
-  testWidgets('the context menu moves a rule to another group', (tester) async {
+  testWidgets('context menu moves and deletes a rule', (tester) async {
     final app = await boot(tester);
     await tester.pumpWidget(page(app, AppNavigator()).widget);
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(ValueKey('rail-list-${app.model.store.lists[1].id}')),
+    );
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('news.example.org'), buttons: kSecondaryButton);
@@ -259,15 +365,12 @@ void main() {
       app.model.store.rulesIn(app.model.store.lists.first.id).last.pattern,
       'news.example.org',
     );
-    await tester.pump(const Duration(milliseconds: 100));
-  });
 
-  testWidgets('the context menu deletes a rule', (tester) async {
-    final app = await boot(tester);
-    await tester.pumpWidget(page(app, AppNavigator()).widget);
+    // Select Lab and delete its rule via context menu.
+    await tester.tap(
+      find.byKey(ValueKey('rail-list-${app.model.store.lists[2].id}')),
+    );
     await tester.pumpAndSettle();
-
-    await tester.ensureVisible(find.text('docs.example.net'));
     await tester.tap(find.text('docs.example.net'), buttons: kSecondaryButton);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete'));
@@ -277,27 +380,28 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
   });
 
-  testWidgets('a rule dragged onto a group header joins it', (tester) async {
+  testWidgets('dragging a rule onto a list in the rail moves it there', (
+    tester,
+  ) async {
     final app = await boot(tester);
-    final view = page(app, AppNavigator()).widget;
-    app.model.listPreferences.expanded.remove(app.model.store.lists.first.id);
-    await tester.pumpWidget(view);
+    await tester.pumpWidget(page(app, AppNavigator()).widget);
     await tester.pumpAndSettle();
 
-    await tester.ensureVisible(find.text('docs.example.net'));
+    // Select Lab so docs.example.net is shown in the table.
+    await tester.tap(
+      find.byKey(ValueKey('rail-list-${app.model.store.lists[2].id}')),
+    );
+    await tester.pumpAndSettle();
+
+    final homeRail = find.byKey(
+      ValueKey('rail-list-${app.model.store.lists[1].id}'),
+    );
     final gesture = await tester.startGesture(
       tester.getCenter(find.text('docs.example.net')),
     );
     await tester.pump(const Duration(milliseconds: 200));
-    await gesture.moveBy(const Offset(16, 0));
-    await tester.pump();
-    // Bring the destination fully inside the capped scroll view while dragging.
-    await tester.ensureVisible(find.text('Home').first);
-    await tester.pump();
-    await gesture.moveTo(tester.getCenter(find.text('Home').first));
+    await gesture.moveTo(tester.getCenter(homeRail));
     await tester.pumpAndSettle();
-    await gesture.moveBy(const Offset(1, 1));
-    await tester.pump();
     await gesture.up();
     await tester.pumpAndSettle();
 
@@ -311,37 +415,67 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
   });
 
-  testWidgets('an app rule reveals its executable', (tester) async {
-    final sample = SampleStore();
-    final destination = sample.store.ensureList(const RuleTargetDirect());
-    final app = await boot(
+  testWidgets('per-rule traffic renders rates, idle 0 B/s, and — for legacy', (
+    tester,
+  ) async {
+    final app = await boot(tester, on: true);
+    final workRules = app.model.store.rulesIn(app.model.store.lists.first.id);
+    final firstRule = workRules[0];
+    final secondRule = workRules[1];
+    final now = DateTime.now();
+
+    // 1. Older service without `rules` field -> shows `—`.
+    await goRunning(
       tester,
-      store: destination.store.copyWith(
-        rules: [
-          Rule(
-            listID: destination.listID,
-            pattern: r'C:\Program Files\Example\example.exe',
-            match: RuleMatch.app,
-            target: const RuleTargetDirect(),
-          ),
-        ],
+      app,
+      traffic: TrafficSnapshot(
+        sampledAt: now,
+        interval: 1,
+        tunnels: const {},
+        direct: const TrafficCounters(),
       ),
     );
-    final view = page(app, AppNavigator());
+    await tester.pumpWidget(page(app, AppNavigator()).widget);
+    await tester.pumpAndSettle();
+    expect(find.text('—'), findsWidgets);
 
-    await tester.pumpWidget(view.widget);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('example'), buttons: kSecondaryButton);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Show in Explorer'));
-    await tester.pumpAndSettle();
-
-    expect(view.performed, [
-      const AppAction.revealFile(r'C:\Program Files\Example\example.exe'),
-    ]);
+    // 2. Supported service with live rates on firstRule, idle on secondRule.
+    final supportedSample = TrafficSnapshot(
+      sampledAt: now.add(const Duration(seconds: 1)),
+      interval: 1,
+      tunnels: const {},
+      direct: const TrafficCounters(),
+      rules: {
+        firstRule.id: const TrafficCounters(
+          downBytesPerSecond: 620000,
+          upBytesPerSecond: 24000,
+          downTotal: 1200000,
+          upTotal: 48000,
+          connections: 2,
+        ),
+      },
+    );
+    await tester.runAsync(() async {
+      app.service.current.push(
+        ServiceEvent.trafficChanged,
+        supportedSample.toJson(),
+      );
+    });
+    await pumpUntil(
+      tester,
+      () => app.model.traffic?.rules != null,
+      what: 'per-rule traffic sample',
+    );
+    await tester.pump();
+    expect(find.text('620K'), findsOneWidget);
+    expect(find.text('24K'), findsOneWidget);
+    expect(find.text('0 B/s'), findsWidgets);
+    expect(find.text('620K/s'), findsOneWidget, reason: 'rail aggregate down');
+    expect(secondRule.isEnabled, isTrue);
+    await tester.pump(const Duration(seconds: 31));
   });
 
-  testWidgets('an app rule shows its network chip and edits the network', (
+  testWidgets('an app rule reveals its executable and edits its network', (
     tester,
   ) async {
     final sample = SampleStore();
@@ -360,44 +494,27 @@ void main() {
         ],
       ),
     );
-    await tester.pumpWidget(page(app, AppNavigator()).widget);
+    final view = page(app, AppNavigator());
+
+    await tester.pumpWidget(view.widget);
     await tester.pumpAndSettle();
-    expect(find.text('UDP only'), findsOneWidget, reason: 'the row chip');
+    expect(find.text('UDP only'), findsOneWidget);
 
     await tester.tap(find.text('example'), buttons: kSecondaryButton);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Edit'));
+    await tester.tap(find.text('Show in Explorer'));
     await tester.pumpAndSettle();
-    expect(find.byType(RuleEditor), findsOneWidget);
-    // The editor replaced the row; its field shows the current network.
+    expect(view.performed, [
+      const AppAction.revealFile(r'C:\Program Files\Example\example.exe'),
+    ]);
+
+    // Change protocol via quiet inline selector.
     await tester.tap(find.text('UDP only'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('TCP only').last);
     await tester.pumpAndSettle();
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    await tester.pumpAndSettle();
     expect(app.model.store.exceptions.single.network, RuleNetwork.tcp);
-    expect(find.text('TCP only'), findsOneWidget, reason: 'the row chip');
-    await tester.pump(const Duration(milliseconds: 100));
-  });
-
-  testWidgets('a new IP rule offers the network, a domain rule does not', (
-    tester,
-  ) async {
-    final app = await boot(tester);
-    await tester.pumpWidget(page(app, AppNavigator()).widget);
-    await tester.pumpAndSettle();
-
-    await openGroupMenu(tester, 0, 'Site');
-    expect(find.text('TCP and UDP'), findsNothing);
-    await tester.enterText(find.byType(RuleEditor), '203.0.113.0/24');
-    await tester.pumpAndSettle();
-    expect(find.text('TCP and UDP'), findsOneWidget);
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    await tester.pumpAndSettle();
-    final rule = app.model.store.rulesForTunnel(app.sample.work.id).last;
-    expect(rule.match, RuleMatch.ip);
-    expect(rule.network, isNull);
+    expect(find.text('TCP only'), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 100));
   });
 
@@ -407,10 +524,7 @@ void main() {
     final app = await boot(tester, store: Store.empty);
     await tester.pumpWidget(page(app, AppNavigator()).widget);
     await tester.pumpAndSettle();
-    expect(
-      find.text('No lists yet. Create a list for sites, apps or IP ranges.'),
-      findsOneWidget,
-    );
+    expect(find.text('No rule lists yet'), findsOneWidget);
     await tester.tap(find.text('New list'));
     await tester.pumpAndSettle();
     expect(find.text('Sites and apps'), findsOneWidget);

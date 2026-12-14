@@ -112,7 +112,7 @@ abstract final class RuleValidator {
     final issues = <String, List<RuleIssue>>{};
     final tunnelsByID = {for (final tunnel in store.tunnels) tunnel.id: tunnel};
     final groupsByID = {for (final group in store.groups) group.id: group};
-    final candidates = _resolvedCandidates(store, routedExitIDs: routedExitIDs);
+    final candidates = resolvedCandidates(store, routedExitIDs: routedExitIDs);
     final seen = <String, String>{};
     final earlier = <ResolvedRule>[];
     for (final row in candidates) {
@@ -275,10 +275,7 @@ abstract final class RuleValidator {
   }) {
     final seen = <String>{};
     final active = <ResolvedRule>[];
-    for (final row in _resolvedCandidates(
-      store,
-      routedExitIDs: routedExitIDs,
-    )) {
+    for (final row in resolvedCandidates(store, routedExitIDs: routedExitIDs)) {
       if (!seen.add(_key(row)) ||
           active.any((other) => _covers(other.rule, row.rule))) {
         continue;
@@ -308,7 +305,7 @@ abstract final class RuleValidator {
     };
   }
 
-  static List<ResolvedRule> _resolvedCandidates(
+  static List<ResolvedRule> resolvedCandidates(
     Store store, {
     Set<String>? routedExitIDs,
   }) {

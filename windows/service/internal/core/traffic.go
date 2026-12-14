@@ -68,6 +68,7 @@ type trafficSeen struct {
 // totals.
 type TrafficAccumulator struct {
 	totals        map[TrafficExit]trafficBytes
+	ruleTotals    map[string]trafficBytes
 	previous      map[string]trafficSeen
 	lastSampledAt time.Time
 	hasSample     bool
@@ -76,7 +77,9 @@ type TrafficAccumulator struct {
 // NewTrafficAccumulator starts with nothing seen and zero totals.
 func NewTrafficAccumulator() *TrafficAccumulator {
 	return &TrafficAccumulator{
-		totals: map[TrafficExit]trafficBytes{}, previous: map[string]trafficSeen{},
+		totals:     map[TrafficExit]trafficBytes{},
+		ruleTotals: map[string]trafficBytes{},
+		previous:   map[string]trafficSeen{},
 	}
 }
 
@@ -91,6 +94,7 @@ func (a *TrafficAccumulator) RestartConnections(at time.Time) {
 // Reset: Turn Off — everything back to zero.
 func (a *TrafficAccumulator) Reset() {
 	a.totals = map[TrafficExit]trafficBytes{}
+	a.ruleTotals = map[string]trafficBytes{}
 	a.previous = map[string]trafficSeen{}
 	a.lastSampledAt = time.Time{}
 	a.hasSample = false
@@ -105,6 +109,8 @@ func (a *TrafficAccumulator) Ingest(connections []ClashConnection, now time.Time
 	deltas := map[TrafficExit]trafficBytes{}
 	open := map[TrafficExit]int{}
 	oneWayUDP := map[TrafficExit]int{}
+	ruleDeltas := map[string]trafficBytes{}
+	ruleOpen := map[string]int{}
 	current := make(map[string]trafficSeen, len(connections))
 	for _, connection := range connections {
 		exit := ExitForChains(connection.Chains)
@@ -121,6 +127,22 @@ func (a *TrafficAccumulator) Ingest(connections []ClashConnection, now time.Time
 		total.add(delta)
 		deltas[exit] = total
 		open[exit]++
+		if ruleID, ok := connection.RuleID(); ok {
+			// A changed route must not charge the connection's old bytes to the new rule.
+			// Counter rollback still means a new lifetime, as for exit totals.
+			ruleDelta := trafficBytes{down: connection.Download, up: connection.Upload}
+			if seen, ok := a.previous[connection.ID]; ok &&
+				connection.Download >= seen.download && connection.Upload >= seen.upload {
+				ruleDelta = trafficBytes{down: connection.Download - seen.download, up: connection.Upload - seen.upload}
+			}
+			rd := ruleDeltas[ruleID]
+			rd.add(ruleDelta)
+			ruleDeltas[ruleID] = rd
+			rt := a.ruleTotals[ruleID]
+			rt.add(ruleDelta)
+			a.ruleTotals[ruleID] = rt
+			ruleOpen[ruleID]++
+		}
 		if IsOneWayUDP(connection, firstSeenAt, now) {
 			oneWayUDP[exit]++
 		}
@@ -161,8 +183,21 @@ func (a *TrafficAccumulator) Ingest(connections []ClashConnection, now time.Time
 			tunnels[exit.Tunnel] = counters(exit)
 		}
 	}
+	rules := map[string]TrafficCounters{}
+	for id, total := range a.ruleTotals {
+		delta := ruleDeltas[id]
+		entry := TrafficCounters{
+			DownTotal: total.down, UpTotal: total.up, Connections: ruleOpen[id],
+		}
+		if interval > 0 {
+			entry.DownBytesPerSecond = float64(delta.down) / interval
+			entry.UpBytesPerSecond = float64(delta.up) / interval
+		}
+		rules[id] = entry
+	}
 	return TrafficSnapshot{
-		SampledAt: NewTimestamp(now), Interval: interval, Tunnels: tunnels, Direct: counters(DirectExit),
+		SampledAt: NewTimestamp(now), Interval: interval, Tunnels: tunnels,
+		Direct: counters(DirectExit), Rules: rules,
 	}
 }
 

@@ -808,6 +808,7 @@ final class TrafficSnapshot {
     required this.interval,
     required Map<String, TrafficCounters> tunnels,
     required this.direct,
+    Map<String, TrafficCounters>? rules,
     Map<String, LatencySample> latency = const {},
     List<RecentHost> recentHosts = const [],
     Map<String, GroupState> groups = const {},
@@ -815,6 +816,7 @@ final class TrafficSnapshot {
     List<FailedHost> failedHosts = const [],
     Map<String, ExitStats> exits = const {},
   }) : tunnels = Map.unmodifiable(tunnels),
+       rules = rules == null ? null : Map.unmodifiable(rules),
        latency = Map.unmodifiable(latency),
        recentHosts = List.unmodifiable(recentHosts),
        groups = Map.unmodifiable(groups),
@@ -830,6 +832,12 @@ final class TrafficSnapshot {
               MapEntry(key, TrafficCounters.fromJson(_map(value, key))),
         ),
         direct: TrafficCounters.fromJson(_map(json['direct'], 'direct')),
+        rules: json['rules'] == null
+            ? null
+            : _objectMap(json['rules'], 'rules').map(
+                (key, value) =>
+                    MapEntry(key, TrafficCounters.fromJson(_map(value, key))),
+              ),
         latency: json['latency'] == null
             ? const {}
             : _objectMap(json['latency'], 'latency').map(
@@ -868,6 +876,11 @@ final class TrafficSnapshot {
   final Map<String, TrafficCounters> tunnels;
   final TrafficCounters direct;
 
+  /// F24: per-rule counters keyed by lowercase rule UUID. Null means an older
+  /// service without per-rule traffic; an empty map is a supported sample with
+  /// no attributed rule traffic yet.
+  final Map<String, TrafficCounters>? rules;
+
   /// F14: latency probes by tunnel id; only tunnels the prober has looked at.
   final Map<String, LatencySample> latency;
 
@@ -891,11 +904,19 @@ final class TrafficSnapshot {
   TrafficCounters countersForTunnel(String id) =>
       tunnels[id] ?? TrafficCounters.zero;
 
+  TrafficCounters? countersForRule(String id) {
+    final map = rules;
+    if (map == null) return null;
+    return map[id.toLowerCase()] ?? TrafficCounters.zero;
+  }
+
   Map<String, Object?> toJson() => {
     'sampledAt': JsonCoding.encodeDate(sampledAt),
     'interval': interval,
     'tunnels': tunnels.map((key, value) => MapEntry(key, value.toJson())),
     'direct': direct.toJson(),
+    if (rules != null)
+      'rules': rules!.map((key, value) => MapEntry(key, value.toJson())),
     'latency': latency.map((key, value) => MapEntry(key, value.toJson())),
     'recentHosts': recentHosts.map((host) => host.toJson()).toList(),
     'groups': groups.map((key, value) => MapEntry(key, value.toJson())),
@@ -914,6 +935,13 @@ final class TrafficSnapshot {
         other.tunnels,
       ) &&
       direct == other.direct &&
+      (rules == null
+          ? other.rules == null
+          : other.rules != null &&
+                const MapEquality<String, TrafficCounters>().equals(
+                  rules,
+                  other.rules,
+                )) &&
       const MapEquality<String, LatencySample>().equals(
         latency,
         other.latency,
@@ -929,6 +957,9 @@ final class TrafficSnapshot {
     interval,
     const MapEquality<String, TrafficCounters>().hash(tunnels),
     direct,
+    rules == null
+        ? null
+        : const MapEquality<String, TrafficCounters>().hash(rules),
     const MapEquality<String, LatencySample>().hash(latency),
     const ListEquality<RecentHost>().hash(recentHosts),
     const MapEquality<String, GroupState>().hash(groups),
