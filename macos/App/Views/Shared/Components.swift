@@ -132,20 +132,22 @@ extension View {
 /// tertiary while no probe has answered yet (F14, docs/design/02-ux.md, "Variant C").
 struct LatencyLabel: View {
     let sample: LatencySample?
+    var fontSize: CGFloat = 13
 
     var body: some View {
         Group {
             if let sample, sample.unreachable {
                 Text("Not reachable").fontWeight(.semibold).foregroundStyle(.red)
             } else if let sample, let milliseconds = sample.milliseconds {
-                (Text("\(milliseconds)").fontWeight(.medium) + Text(" ms").font(.system(size: 10)))
+                (Text("\(milliseconds)").fontWeight(.medium)
+                    + Text(" ms").font(.system(size: max(9, fontSize - 3))))
                     .foregroundStyle(bandColor(LatencyBand(milliseconds: milliseconds)))
                     .monospacedDigit()
             } else {
                 Text("—").foregroundStyle(.tertiary)
             }
         }
-        .font(.system(size: 13))
+        .font(.system(size: fontSize))
         .lineLimit(1)
         .help(
             sample.map(LatencyFormat.tooltip)

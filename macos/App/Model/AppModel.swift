@@ -38,6 +38,9 @@ final class AppModel {
     /// Last known per-tunnel latency (F14), preserved across brief sing-box restarts so
     /// toggling one tunnel does not blank or reset the other tunnels' latency.
     private(set) var cachedLatency: [String: LatencySample] = [:]
+    /// Last known per-group active member (F16), updated only on change so views that read
+    /// group state do not re-render on every 1 s traffic counter tick.
+    private(set) var cachedGroupStates: [String: GroupState] = [:]
     /// Recent rows dismissed with × (F15); forgotten on Turn On.
     var hiddenRecentHosts: Set<String> = []
     /// Tunnels whose OpenVPN body / VLESS UUID is not in Keychain (imported without secrets).
@@ -236,7 +239,7 @@ final class AppModel {
     }
 
     var latencySamples: [String: LatencySample] {
-        traffic?.latency ?? cachedLatency
+        cachedLatency
     }
 
     /// Latest probe of a tunnel (F14); nil before the first round or without a fresh sample.
@@ -763,7 +766,12 @@ final class AppModel {
     private func handleTraffic(_ snapshot: TrafficSnapshot) {
         guard desiredOn, status?.engine.isRunning == true else { return }
         traffic = snapshot
-        cachedLatency = snapshot.latency
+        if cachedLatency != snapshot.latency {
+            cachedLatency = snapshot.latency
+        }
+        if cachedGroupStates != snapshot.groups {
+            cachedGroupStates = snapshot.groups
+        }
         recordExitsSample(snapshot)
         trafficStaleTask?.cancel()
         trafficStaleTask = Task { [weak self] in
@@ -777,8 +785,13 @@ final class AppModel {
         trafficStaleTask?.cancel()
         trafficStaleTask = nil
         traffic = nil
+        if !cachedGroupStates.isEmpty {
+            cachedGroupStates = [:]
+        }
         if !keepLatency {
-            cachedLatency = [:]
+            if !cachedLatency.isEmpty {
+                cachedLatency = [:]
+            }
             clearAllProbes()
         }
     }

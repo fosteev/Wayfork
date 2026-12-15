@@ -613,9 +613,15 @@ private struct RailFallbackFooter: View {
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
-            Menu {
-                ConcreteExitChoices(selected: target) { model.setDefaultTunnel($0.exitID) }
-            } label: {
+            ExitPickerButton(
+                selected: .exit(target),
+                arrowEdge: .top,
+                onSelect: { choice in
+                    if case .exit(let exit) = choice {
+                        model.setDefaultTunnel(exit.exitID)
+                    }
+                }
+            ) {
                 HStack(spacing: 6) {
                     ExitStatusDot(
                         target: target, isRunning: model.globalState.isRunning, isError: isError)
@@ -641,9 +647,13 @@ private struct RailFallbackFooter: View {
                             .font(.system(size: 10))
                             .foregroundStyle(.orange)
                     }
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .buttonStyle(.bordered)
             .controlSize(.small)
             .help(
                 model.listExitWarning(target)
@@ -654,32 +664,6 @@ private struct RailFallbackFooter: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 9)
         .background(Color.primary.opacity(0.025))
-    }
-}
-
-private struct ExitStatusDot: View {
-    let target: RuleTarget
-    let isRunning: Bool
-    let isError: Bool
-
-    var body: some View {
-        Group {
-            if !isRunning {
-                Circle().fill(Color.secondary.opacity(0.45))
-            } else if isError {
-                Circle().fill(Color.red)
-            } else {
-                switch target {
-                case .direct:
-                    Circle().stroke(Color.secondary, lineWidth: 1.4)
-                case .group:
-                    RoundedRectangle(cornerRadius: 2).fill(Color.accentColor)
-                case .tunnel:
-                    Circle().fill(Color.green)
-                }
-            }
-        }
-        .frame(width: 7, height: 7)
     }
 }
 
@@ -908,8 +892,8 @@ private struct RuleListDetailView: View {
                 .help(testAllDisabled ?? "Test all enabled sites in \(list.name)")
             }
 
-            ListExitMenu(target: list.target) { model.changeListRoute(list.id, to: $0) }
-                .frame(maxWidth: 185)
+            ListExitPicker(target: list.target) { model.changeListRoute(list.id, to: $0) }
+                .frame(maxWidth: 200)
 
             Toggle(
                 "Enable \(list.name)",
@@ -1140,18 +1124,31 @@ private struct ListExitWarningBanner: View {
                         .foregroundStyle(.red)
                         .lineLimit(2)
                     Spacer(minLength: 8)
-                    Menu("Switch route…") {
-                        ConcreteExitChoices(
-                            selected: {
-                                if case .exit(let exit) = list.target { return exit }
-                                return nil
-                            }()
-                        ) { model.changeListRoute(list.id, to: .exit($0)) }
-                        Divider()
-                        Button("Same as Everything else") {
-                            model.changeListRoute(list.id, to: .everythingElse)
+                    ExitPickerButton(
+                        selected: {
+                            switch list.target {
+                            case .exit(let exit): .exit(exit)
+                            case .everythingElse: .everythingElse
+                            }
+                        }(),
+                        includeEverythingElse: true,
+                        onSelect: { choice in
+                            switch choice {
+                            case .exit(let exit): model.changeListRoute(list.id, to: .exit(exit))
+                            case .everythingElse:
+                                model.changeListRoute(list.id, to: .everythingElse)
+                            case .useListRoute: break
+                            }
+                        }
+                    ) {
+                        HStack(spacing: 4) {
+                            Text("Switch route…")
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
                         }
                     }
+                    .buttonStyle(.bordered)
                     .controlSize(.small)
                     .fixedSize()
                 }
@@ -1474,15 +1471,17 @@ private struct RuleRowView: View {
                     }
 
                     if let target = rule.target {
-                        Menu {
-                            Button("Use list route (\(model.listTargetName(group.target)))") {
-                                model.pinRule(rule.id, to: nil)
+                        ExitPickerButton(
+                            selected: .exit(target),
+                            useListRouteName: model.listTargetName(group.target),
+                            onSelect: { choice in
+                                switch choice {
+                                case .useListRoute: model.pinRule(rule.id, to: nil)
+                                case .exit(let exit): model.pinRule(rule.id, to: exit)
+                                case .everythingElse: break
+                                }
                             }
-                            Divider()
-                            ConcreteExitChoices(selected: target) {
-                                model.pinRule(rule.id, to: $0)
-                            }
-                        } label: {
+                        ) {
                             HStack(spacing: 3) {
                                 Image(systemName: "pin")
                                     .font(.system(size: 8.5, weight: .semibold))
@@ -1497,8 +1496,7 @@ private struct RuleRowView: View {
                                     .stroke(Color.primary.opacity(0.22), lineWidth: 1)
                             )
                         }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
+                        .buttonStyle(.plain)
                         .fixedSize()
                         .help("Pinned exit — stays even if list route changes")
                     }
@@ -2705,7 +2703,6 @@ struct ConcreteExitChoices: View {
     @Environment(AppModel.self) private var model
     let selected: RuleTarget?
     let select: (RuleTarget) -> Void
-    private let tunnelLimit = 6
 
     var body: some View {
         if !model.store.groups.isEmpty {
@@ -2727,13 +2724,7 @@ struct ConcreteExitChoices: View {
             Divider()
         }
         Text("Tunnels")
-        ForEach(model.store.tunnels.prefix(tunnelLimit)) { tunnel in tunnelButton(tunnel) }
-        if model.store.tunnels.count > tunnelLimit {
-            Menu("\(model.store.tunnels.count - tunnelLimit) more…") {
-                ForEach(model.store.tunnels.dropFirst(tunnelLimit)) { tunnel in tunnelButton(tunnel)
-                }
-            }
-        }
+        ForEach(model.store.tunnels) { tunnel in tunnelButton(tunnel) }
         Divider()
         Button {
             select(.direct)
@@ -2834,7 +2825,7 @@ struct NewRuleListSheet: View {
             }
             HStack(spacing: 10) {
                 Text("Route via").frame(width: 80, alignment: .trailing)
-                ListExitMenu(target: target) { target = $0 }
+                ListExitPicker(target: target) { target = $0 }
                 Spacer()
             }
             ScrollView {

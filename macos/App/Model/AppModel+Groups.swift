@@ -8,7 +8,7 @@ extension AppModel {
     // MARK: - Derived
 
     /// Which member sing-box is using (from the snapshot), by group id.
-    var groupStates: [String: GroupState] { traffic?.groups ?? [:] }
+    var groupStates: [String: GroupState] { cachedGroupStates }
 
     func groupCard(for group: TunnelGroup) -> TunnelPresentation {
         StatusText.groupCard(
