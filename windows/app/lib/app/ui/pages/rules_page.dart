@@ -596,7 +596,6 @@ class _RulesPageState extends State<RulesPage> {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final compactTraffic = constraints.maxWidth < 480;
-          final routeMenuMax = constraints.maxWidth < 430 ? 136.0 : 184.0;
           return DecoratedBox(
             decoration: BoxDecoration(
               border: _appDropHover
@@ -617,7 +616,7 @@ class _RulesPageState extends State<RulesPage> {
                   subtitle: subtitle,
                   priorityIndex: priorityIndex,
                   priorityCount: priorityLists.length,
-                  routeMenuMaxWidth: routeMenuMax,
+                  stackActions: constraints.maxWidth < 620,
                   isRenaming: _renamingListID == list.id,
                   renameController: _renameController,
                   renameFocus: _renameFocus,
@@ -1476,7 +1475,7 @@ class _ListDetailHeader extends StatefulWidget {
     required this.subtitle,
     required this.priorityIndex,
     required this.priorityCount,
-    required this.routeMenuMaxWidth,
+    required this.stackActions,
     required this.isRenaming,
     required this.renameController,
     required this.renameFocus,
@@ -1494,7 +1493,7 @@ class _ListDetailHeader extends StatefulWidget {
   final String subtitle;
   final int priorityIndex;
   final int priorityCount;
-  final double routeMenuMaxWidth;
+  final bool stackActions;
   final bool isRenaming;
   final TextEditingController renameController;
   final FocusNode renameFocus;
@@ -1692,8 +1691,58 @@ class _ListDetailHeaderState extends State<_ListDetailHeader> {
   @override
   Widget build(BuildContext context) {
     final list = widget.list;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 11, 12, 11),
+    final actions = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (widget.model.batchProbe case final batch?
+            when batch.listID == list.id) ...[
+          const SizedBox(
+            width: 12,
+            height: 12,
+            child: ProgressRing(strokeWidth: 1.75),
+          ),
+          const SizedBox(width: 5),
+          SecondaryText('${batch.completed}/${batch.total}'),
+          const SizedBox(width: 6),
+          Tooltip(
+            message: 'Stop testing sites in ${list.name}',
+            child: Button(
+              key: ValueKey('list-stop-test-${list.id}'),
+              onPressed: widget.model.stopBatchProbe,
+              child: const Text('Stop'),
+            ),
+          ),
+        ] else ...[
+          () {
+            final disabledReason = widget.model.batchProbeDisabledReason(list);
+            return Tooltip(
+              message:
+                  disabledReason ?? 'Test all enabled sites in ${list.name}',
+              child: Button(
+                key: ValueKey('list-test-all-${list.id}'),
+                onPressed: disabledReason == null
+                    ? () => unawaited(widget.model.runBatchProbe(list))
+                    : null,
+                child: const Text('Test all'),
+              ),
+            );
+          }(),
+        ],
+        const SizedBox(width: 8),
+        Flexible(
+          child: RuleRouteMenu(
+            key: ValueKey('list-route-menu-${list.id}'),
+            model: widget.model,
+            value: list.target,
+            maxWidth: 184,
+            onChanged: (target) =>
+                unawaited(widget.model.setListTarget(list.id, target)),
+          ),
+        ),
+      ],
+    );
+    final header = Padding(
+      padding: EdgeInsets.fromLTRB(16, 11, 12, widget.stackActions ? 0 : 11),
       child: Row(
         children: [
           FlyoutTarget(
@@ -1748,52 +1797,7 @@ class _ListDetailHeaderState extends State<_ListDetailHeader> {
               ],
             ),
           ),
-          const SizedBox(width: 8),
-          if (widget.model.batchProbe case final batch?
-              when batch.listID == list.id) ...[
-            const SizedBox(
-              width: 12,
-              height: 12,
-              child: ProgressRing(strokeWidth: 1.75),
-            ),
-            const SizedBox(width: 5),
-            SecondaryText('${batch.completed}/${batch.total}'),
-            const SizedBox(width: 6),
-            Tooltip(
-              message: 'Stop testing sites in ${list.name}',
-              child: Button(
-                key: ValueKey('list-stop-test-${list.id}'),
-                onPressed: widget.model.stopBatchProbe,
-                child: const Text('Stop'),
-              ),
-            ),
-          ] else ...[
-            () {
-              final disabledReason = widget.model.batchProbeDisabledReason(
-                list,
-              );
-              return Tooltip(
-                message:
-                    disabledReason ?? 'Test all enabled sites in ${list.name}',
-                child: Button(
-                  key: ValueKey('list-test-all-${list.id}'),
-                  onPressed: disabledReason == null
-                      ? () => unawaited(widget.model.runBatchProbe(list))
-                      : null,
-                  child: const Text('Test all'),
-                ),
-              );
-            }(),
-          ],
-          const SizedBox(width: 8),
-          RuleRouteMenu(
-            key: ValueKey('list-route-menu-${list.id}'),
-            model: widget.model,
-            value: list.target,
-            maxWidth: widget.routeMenuMaxWidth,
-            onChanged: (target) =>
-                unawaited(widget.model.setListTarget(list.id, target)),
-          ),
+          if (!widget.stackActions) ...[const SizedBox(width: 8), actions],
           const SizedBox(width: 8),
           ToggleSwitch(
             checked: list.isEnabled,
@@ -1815,6 +1819,17 @@ class _ListDetailHeaderState extends State<_ListDetailHeader> {
           ),
         ],
       ),
+    );
+    if (!widget.stackActions) return header;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        header,
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 12, 11),
+          child: actions,
+        ),
+      ],
     );
   }
 }
