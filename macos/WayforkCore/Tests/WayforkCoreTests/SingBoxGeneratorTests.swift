@@ -559,7 +559,7 @@ private func defaultTunnelStore(defaultID: UUID) -> Store {
     #expect(endpoint["mtu"] == nil)
 }
 
-@Test func hostResolverIncludesWireGuardNamesWithoutChangingOpenVPNHosts() {
+@Test func hostResolverLeavesWireGuardNamesToTheEngine() {
     var store = wireGuardStore(host: "WG.Example.NET")
     if case .wireGuard(var meta) = store.tunnels[1].kind {
         meta.peers.append(
@@ -573,7 +573,42 @@ private func defaultTunnelStore(defaultID: UUID) -> Store {
         store.tunnels[1].kind = .wireGuard(meta)
     }
     #expect(HostResolver.openVPNHosts(in: store) == ["vpn.example.org"])
-    #expect(HostResolver.serverHosts(in: store) == ["vpn.example.org", "wg.example.net"])
+    #expect(HostResolver.serverHosts(in: store) == ["vpn.example.org"])
+}
+
+@Test func wireGuardDDNSSeparatesPeerAndDestinationLookups() throws {
+    let variant = try #require(configVariants().first { $0.0 == "wireguard-ddns" })
+    let output = SingBoxConfigGenerator.generate(variant.1)
+    let config = try json(output.config)
+    let endpoint = try #require((config["endpoints"] as? [[String: Any]])?.first)
+    let peers = try #require(endpoint["peers"] as? [[String: Any]])
+    #expect(peers.compactMap { $0["address"] as? String } == ["wg.example.net"])
+    let resolver = try #require(endpoint["domain_resolver"] as? [String: Any])
+    #expect(resolver["server"] as? String == "dns-direct")
+    #expect(resolver["disable_cache"] as? Bool == true)
+    var changed = variant.1
+    changed.resolvedServerAddresses = ["wg.example.net": ["203.0.113.8"]]
+    #expect(SingBoxConfigGenerator.generate(changed).config == output.config)
+
+    let tag = Fixtures.home.outboundTag
+    let group = variant.1.store.groups[0].outboundTag
+    let dns = try #require(config["dns"] as? [String: Any])
+    let servers = try #require(dns["servers"] as? [[String: Any]])
+    let rules = try #require((config["route"] as? [String: Any])?["rules"] as? [[String: Any]])
+    for exit in [tag, group] {
+        let server = try #require(servers.first { $0["tag"] as? String == "dns-\(exit)" })
+        #expect(server["detour"] as? String == exit)
+        let indices = rules.indices.filter { rules[$0]["outbound"] as? String == exit }
+        #expect(indices.count >= 2)
+        for index in indices {
+            let resolve = rules[index - 1]
+            #expect(resolve["action"] as? String == "resolve")
+            #expect(resolve["server"] as? String == "dns-\(exit)")
+            for key in ["inbound", "rule_set", "network"] {
+                #expect(resolve[key] as? [String] == rules[index][key] as? [String])
+            }
+        }
+    }
 }
 
 @Test func planBuilderSkipsTunnelsWithoutSecrets() throws {
@@ -677,6 +712,17 @@ func configVariants() -> [(String, SingBoxConfigGenerator.Input)] {
             input(
                 wireGuardStore(host: "wg.example.net", isDefault: true), uuids: [:],
                 wireGuardKeys: wireGuardKeys)
+        ))
+    var ddns = groupStore(policy: .firstLive)
+    ddns.tunnels[1].kind = wireGuardStore(host: "wg.example.net").tunnels[1].kind
+    ddns.tunnels[1].localProxy = LocalProxy(isEnabled: true, port: 1081)
+    ddns.groups[0].localProxy = LocalProxy(isEnabled: true, port: 1082)
+    variants.append(
+        (
+            "wireguard-ddns",
+            input(
+                ddns, uuids: [:], wireGuardKeys: wireGuardKeys,
+                resolved: ["wg.example.net": ["198.51.100.9"]])
         ))
     var apps = twoTunnelStore()
     apps.rules.append(

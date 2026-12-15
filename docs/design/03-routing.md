@@ -44,8 +44,7 @@ REALITY, vision). Placeholders in angle brackets.
     ],
     "final": "dns-direct",
     "strategy": "ipv4_only",
-    "reverse_mapping": true,
-    "independent_cache": true
+    "reverse_mapping": true
   },
 
   "inbounds": [{
@@ -300,7 +299,7 @@ are only two answers:
 
 | Kinds | Who resolves | DNS entry | Why |
 |-------|--------------|-----------|-----|
-| OpenVPN, WireGuard | sing-box, locally, before the packet enters the tunnel | `{"type":"udp","tag":"dns-t-<id>","server":"<pushed / conf / custom, else 1.1.1.1>","detour":"t-<id>"}` plus `domain_resolver` on the outbound/endpoint | an IP tunnel carries packets, not names; without its own resolver every tunnelled name would be resolved by the ISP |
+| OpenVPN, WireGuard | sing-box, locally, before the packet enters the tunnel | UDP through the selected tunnel. OpenVPN uses its outbound `domain_resolver`. WireGuard uses a `resolve` action for routed names. | IP tunnels carry packets and need a destination address |
 | VLESS, Shadowsocks, Trojan, VMess | the proxy server, from the domain in the request | none per tunnel; a DoT `1.1.1.1:853` server detoured through the outbound only when the tunnel is the *default* one (it needs an answer for non-A/AAAA queries) | the outbound dials by name, so a local lookup would be a second, worse resolution |
 
 So `TunnelDNS` (`.auto` / `.custom`, the per-tunnel DNS editor in Settings) is offered for
@@ -308,11 +307,10 @@ OpenVPN and WireGuard and hidden for the proxy kinds — for WireGuard `.auto` m
 conf's `DNS =` line, falling back to `1.1.1.1` through the tunnel, exactly as `.auto` means
 the pushed `dhcp-option DNS` for OpenVPN.
 
-One WireGuard-specific trap, verified against 1.13.19 and recorded in 04-tunnels.md: the
-endpoint's `domain_resolver` also resolves the *peer's* address, so it may only be
-`dns-t-<id>` when every peer is given as a literal IP; with a peer left as a hostname the
-generator emits `"dns-direct"` there instead, and sing-box otherwise refuses to start
-("WireGuard is not ready yet").
+WireGuard peer hostnames use an uncached IPv4 lookup via `dns-direct` at handshake time.
+Destination lookups for explicit WireGuard routes use a separate `resolve` action with
+the same matcher. See [WireGuard peer DNS](04-tunnels.md#the-peer-address-and-domain_resolver).
+Since sing-box 1.14, DNS caches are separate per server by default.
 
 ## Rule-set files
 
@@ -575,7 +573,7 @@ rule-sets so no domain rule, exception or the block list can redirect it:
   text describes and is a separate approval).
 - **DNS** (the F17 risk in next-features.md): a `socks5h://` or HTTP CONNECT client hands
   the *name* to the inbound, so the outbound dials by name — a proxy exit resolves
-  server-side, an OpenVPN / WireGuard exit through its `domain_resolver`, a group through
+  server-side, OpenVPN through its `domain_resolver`, WireGuard via `resolve`, a group through
   the active member — nothing is looked up outside the tunnel. A `socks5://` (no `h`)
   client resolves the name itself first: that query goes to the system resolver, i.e. to
   Wayfork under F12, and matches no rule, so it is answered like every unmatched query

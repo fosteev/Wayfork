@@ -210,7 +210,7 @@ Reachability is only observed per connection until L4 adds health checks.
 
 ## VLESS over XHTTP (Xray)
 
-sing-box has no XHTTP transport. The pinned 1.13.19 rejects `xhttp`/`splithttp`, and
+sing-box has no XHTTP transport. The 1.13.19 test rejected `xhttp`/`splithttp`, and
 upstream declined to add it. Each XHTTP tunnel therefore runs its own bundled `xray`
 (Xray-core, pinned in `scripts/versions.env`). The process listens on a loopback SOCKS5
 port, and the sing-box side of the tunnel is a plain `socks` outbound. Plan and decisions
@@ -332,9 +332,9 @@ never be handed traffic for.
   "mtu": 1420,                              // omitted when the conf has none
   "address": ["10.9.0.2/32"],
   "private_key": "<base64>",
-  "domain_resolver": { "server": "dns-t-<id>", "strategy": "ipv4_only" },
+  "domain_resolver": { "server": "dns-direct", "strategy": "ipv4_only", "disable_cache": true },
   "peers": [{
-    "address": "203.0.113.7",               // literal IP whenever the app knows one
+    "address": "wg.example.net",            // preserve the configured hostname or literal IP
     "port": 51820,
     "public_key": "<base64>",
     "pre_shared_key": "<base64>",           // omitted when the conf has none
@@ -349,46 +349,26 @@ privileges the config generator has no business asking for.
 
 ### The peer address and `domain_resolver`
 
-A WireGuard endpoint is an IP tunnel, so — exactly like OpenVPN and unlike a proxy
-protocol — it has to resolve the destination name itself before it can put a packet on the
-wire. That is what `domain_resolver` is for, and it must be the tunnel's own resolver
-(`dns-t-<id>`), or every name routed into the tunnel would be resolved by the ISP and the
-whole point of the tunnel is lost.
+As of 0.13.3, both generators pass the peer hostname through to sing-box 1.14.9.
+A successful lookup during plan construction must never turn a dynamic endpoint into
+a fixed IP. Literal addresses stay literal. The endpoint uses `dns-direct` for IPv4
+peer lookups, with the engine cache disabled, so handshake retries can pick up a new
+answer even while the old tunnel is unreachable. Upstream DNS caches can still delay
+the change. Peer names remain on the direct DNS list and add no direct traffic route.
 
-**But the same `domain_resolver` also resolves the peer's own hostname**, and a resolver
-detoured through the endpoint that is trying to come up is a deadlock. Verified 2026-09-07
-against 1.13.19 — peer `wg.example.net`, `domain_resolver: dns-t-<id>`:
+A connection routed to WireGuard must resolve its destination separately. Each explicit
+rule and local proxy gets a matching `resolve` action immediately before its route.
+The action uses `dns-t-<id>` through the tunnel, or the group's DoT server through
+the active member for a group containing WireGuard. Its match includes the same
+network constraint as the route. A lookup failure aborts that connection. A default
+WireGuard tunnel uses its own resolver as `dns.final`. No app timer, plan rewrite or
+engine restart is involved in DDNS recovery.
 
-```
-ERROR dns: lookup failed for wg.example.net: dial UDP connection: WireGuard is not ready yet
-FATAL start service: post-start endpoint/wireguard[wg]: resolve endpoint domain for peer[0]
-```
-
-So the generator emits, per tunnel:
-
-- every peer address it can as a **literal IP**, taken from `Input.resolvedServerAddresses`
-  (the map the app already fills for OpenVPN `remote` hosts, extended to WireGuard peers);
-  with the peer given by IP, `domain_resolver: dns-t-<id>` starts and runs (verified).
-  `HostResolver` drops answers inside the fake-IP range before they get there: a lookup made
-  while Wayfork is On goes through Wayfork's own resolver, which returns a fake IP for every
-  name the *currently applied* config does not send to `dns-direct` — which is exactly the
-  case on the first apply after a WireGuard tunnel is added. Pinning that as the peer would
-  dial the TUN in circles. Filtered, the host simply counts as unresolved and takes the
-  fallback below; the next apply, with the host now in the DNS rule, resolves it for real;
-- when a peer host is not resolved yet (first apply, offline, resolver down) the hostname
-  goes in as written and the endpoint's `domain_resolver` degrades to `"dns-direct"`, so
-  the tunnel comes up with direct name resolution instead of not at all; the next apply,
-  once the address is known, promotes it back;
-- peer hostnames join the existing `{"domain": [...], "server": "dns-direct"}` DNS rule
-  next to the OpenVPN server names, so the app's own `getaddrinfo` — which goes through
-  Wayfork while the F12 override is on — gets a real address instead of a fake IP. They get
-  no *route* rule: sing-box dials its peers through its own dialer, which never passes
-  through route rules.
-
-DNS otherwise follows OpenVPN's shape (03-routing.md): `{"type": "udp", "tag": "dns-t-<id>",
-"server": "<DNS from the conf, else 1.1.1.1>", "detour": "t-<id>"}`, `TunnelDNS.auto` /
-`.custom` reused verbatim, and a WireGuard default tunnel gets that server as `dns.final`
-instead of the DoT server the proxy kinds get.
+The shared `wireguard-ddns` fixture includes a stale pre-resolved address. For a live
+check, run two userspace tunnels, drop the first peer's traffic, keep returning the old
+address for two handshake retries, then switch its A record. Verify a new handshake,
+traffic through both the local proxy and a domain rule, no direct destination lookups
+or connections, an unchanged client PID and continued traffic through the second tunnel.
 
 ### Throughput and MTU
 
@@ -666,7 +646,7 @@ machine ID with surrounding whitespace (same result as the plain one), an upperc
 (same result), and a second host (a different result). Machine IDs there are made-up
 values in the right shape, never a real computer's.
 
-## What the pinned sing-box accepts (1.13.19, checked 2026-09-07)
+## Earlier sing-box validation (1.13.19, checked 2026-09-07)
 
 Everything below was run against the bundled binary before the mappings above were
 written, because several of them contradict what the plan assumed.

@@ -6,7 +6,7 @@ by section; anything not mentioned here applies unchanged. Roadmap:
 written from the W2a spike results (§ Spike); each cites the spike rows it rests on.
 
 Pinned versions come from [scripts/versions.env](../../scripts/versions.env):
-sing-box **1.13.19**, OpenVPN **2.7.6**.
+sing-box **1.14.9**, OpenVPN **2.7.6**.
 
 ## Components and trust boundary
 

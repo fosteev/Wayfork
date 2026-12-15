@@ -30,10 +30,7 @@ public enum SingBoxConfigGenerator {
         /// Absolute path of the bundled `xray`, matched by `process_path` like openvpn's. Only
         /// used while an XHTTP tunnel is routed; nil leaves the rule as it was.
         public var xrayBinaryPath: String?
-        /// IPv4 addresses of OpenVPN, WireGuard and XHTTP server hostnames (lowercased host →
-        /// addresses), resolved by the caller (`HostResolver`). OpenVPN and XHTTP server
-        /// addresses also enter the `ip_cidr` half of the direct rule; WireGuard peer
-        /// addresses do not.
+        /// OpenVPN and XHTTP server IPv4 addresses for the direct route, keyed by lowercase host.
         public var resolvedServerAddresses: [String: [String]]
         /// IPv4 addresses of the system resolvers (`SystemDNS.Snapshot.routable`). Those
         /// inside the LAN ranges are carved out of `route_exclude_address` so that the system
@@ -174,6 +171,24 @@ public enum SingBoxConfigGenerator {
             ["action": "sniff"],
             ["protocol": "dns", "action": "hijack-dns"],
         ]
+        // The endpoint's dialer resolves the peer. Resolve destinations separately through
+        // the selected exit before routing, including mixed inbounds and WireGuard groups.
+        let wireGuard = routed.filter { $0.kind.wireGuard != nil }
+        let wireGuardIDs = Set(wireGuard.map(\.id))
+        let wireGuardGroups = routedGroups.filter { !wireGuardIDs.isDisjoint(with: $0.members) }
+        let resolveExits = Set(wireGuard.map(\.outboundTag) + wireGuardGroups.map(\.outboundTag))
+        func appendRoute(_ match: [String: Any], via tag: String) {
+            if resolveExits.contains(tag) {
+                var resolve = match
+                resolve["action"] = "resolve"
+                resolve["server"] = "dns-\(tag)"
+                resolve["strategy"] = "ipv4_only"
+                routeRules.append(resolve)
+            }
+            var route = match
+            route["outbound"] = tag
+            routeRules.append(route)
+        }
         // F17: one `mixed` inbound per enabled local proxy port, and a rule that sends
         // whatever came in through it to that exit before any domain rule, exception or
         // block list can redirect it (docs/design/03-routing.md, "Local proxy ports").
@@ -185,7 +200,7 @@ public enum SingBoxConfigGenerator {
             guard let proxy, proxy.isEnabled else { continue }
             let tag = LocalProxy.inboundTag(forOutboundTag: outboundTag)
             proxyInbounds.append(mixedInbound(tag: tag, port: proxy.port))
-            routeRules.append(["inbound": [tag], "outbound": outboundTag])
+            appendRoute(["inbound": [tag]], via: outboundTag)
         }
         if !input.systemDNSServers.isEmpty {
             // DDR (RFC 9462): mDNSResponder asks the system resolver for `_dns.resolver.arpa`
@@ -219,9 +234,9 @@ public enum SingBoxConfigGenerator {
         ]
         func appendRows(_ selected: [ResolvedRule]) {
             for row in selected {
-                var route: [String: Any] = ["rule_set": [row.tag], "outbound": row.outboundTag]
+                var route: [String: Any] = ["rule_set": [row.tag]]
                 if let network = row.rule.network { route["network"] = [network.rawValue] }
-                routeRules.append(route)
+                appendRoute(route, via: row.outboundTag)
                 ruleSetRefs.append(localRuleSet(tag: row.tag, path: row.fileName))
             }
         }
@@ -270,9 +285,7 @@ public enum SingBoxConfigGenerator {
                 ])
                 if let keys = input.wireGuardKeys[tunnel.id] {
                     endpoints.append(
-                        wireGuardEndpoint(
-                            meta, tag: tunnel.outboundTag, secrets: keys,
-                            resolved: input.resolvedServerAddresses))
+                        wireGuardEndpoint(meta, tag: tunnel.outboundTag, secrets: keys))
                 }
             case .shadowsocks(let meta):
                 outbounds.append(
@@ -314,6 +327,12 @@ public enum SingBoxConfigGenerator {
                     "interrupt_exist_connections": false,
                 ])
             }
+        }
+        for group in wireGuardGroups where group.id != defaultExit?.id {
+            dnsServers.append([
+                "type": "tls", "tag": "dns-\(group.outboundTag)",
+                "server": defaultTunnelDoTServer, "detour": group.outboundTag,
+            ])
         }
         appendRows(rows.filter { !$0.isException })
         routeRules.append(["ip_is_private": true, "outbound": "direct"])
@@ -399,7 +418,6 @@ public enum SingBoxConfigGenerator {
             // route, so on an IPv4-only network every AAAA the system resolver hands out
             // would end in "no route to host" inside sing-box. Tunnels are IPv4-only anyway.
             "strategy": "ipv4_only",
-            "independent_cache": true,
         ]
         if defaultExit != nil {
             // Remember which name a real answer was for, so that domain rules also match
@@ -537,26 +555,11 @@ public enum SingBoxConfigGenerator {
     }
 
     static func wireGuardEndpoint(
-        _ meta: WireGuardMeta, tag: String, secrets: WireGuardSecrets,
-        resolved: [String: [String]] = [:]
+        _ meta: WireGuardMeta, tag: String, secrets: WireGuardSecrets
     ) -> [String: Any] {
-        var everyPeerIsLiteral = true
         let peers = meta.peers.map { peer -> [String: Any] in
-            let hostIsLiteral = isIPv4Literal(peer.host)
-            let address: String
-            if hostIsLiteral {
-                address = peer.host
-            } else if let first =
-                (resolved[peer.host] ?? resolved[peer.host.lowercased()])?.first,
-                isIPv4Literal(first)
-            {
-                address = first
-            } else {
-                address = peer.host
-                everyPeerIsLiteral = false
-            }
             var result: [String: Any] = [
-                "address": address,
+                "address": peer.host,
                 "port": peer.port,
                 "public_key": peer.publicKey,
                 "allowed_ips": peer.allowedIPs,
@@ -575,9 +578,10 @@ public enum SingBoxConfigGenerator {
             "system": false,
             "address": meta.addresses,
             "private_key": secrets.privateKey,
-            "domain_resolver":
-                everyPeerIsLiteral
-                ? ["server": "dns-\(tag)", "strategy": "ipv4_only"] : "dns-direct",
+            // Keep the hostname for handshake retries. The peer must resolve while WG is down.
+            "domain_resolver": [
+                "server": "dns-direct", "strategy": "ipv4_only", "disable_cache": true,
+            ],
             "peers": peers,
         ]
         if let mtu = meta.mtu { endpoint["mtu"] = mtu }

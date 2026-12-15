@@ -9,8 +9,7 @@ import 'package:wayfork/core/support/ipv4_prefix.dart';
 /// blocking below the Dart API, so callers should keep it off latency-sensitive
 /// UI paths.
 abstract final class HostResolver {
-  /// Non-literal OpenVPN remotes and WireGuard peers, lowercase and unique in
-  /// store order.
+  /// Only external processes need host routes. sing-box resolves WireGuard peers itself.
   static List<String> serverHosts(Store store) {
     final hosts = <String>[];
     for (final tunnel in store.tunnels.where((tunnel) => tunnel.isEnabled)) {
@@ -18,7 +17,7 @@ abstract final class HostResolver {
         TunnelKindOpenVPN(:final meta) => meta.remotes.map(
           (remote) => remote.host,
         ),
-        TunnelKindWireGuard(:final meta) => meta.peers.map((peer) => peer.host),
+        TunnelKindWireGuard() ||
         TunnelKindVLESS() ||
         TunnelKindShadowsocks() ||
         TunnelKindTrojan() ||

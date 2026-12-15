@@ -136,6 +136,8 @@ under `%LOCALAPPDATA%\Wayfork` are kept.
   can also be pasted. It runs inside sing-box's userspace stack: no driver, no adapter, and
   the `DNS =` line becomes the tunnel's own resolver. A conf whose `AllowedIPs` is narrower
   than `0.0.0.0/0` is kept as written and flagged — the peer drops whatever falls outside.
+  If `Endpoint` uses a hostname, handshake retries refresh the peer address after a
+  DNS change without restarting other tunnels.
 - **Links** — *+ Add › Add from link…* takes `vless://`, `ss://`, `trojan://` and
   `vmess://`; the scheme picks the parser and the sheet shows what it understood. REALITY
   over TCP and gRPC is supported. XHTTP (`type=xhttp`) is supported on macOS through a bundled

@@ -1,7 +1,6 @@
 {
   "dns" : {
     "final" : "dns-direct",
-    "independent_cache" : true,
     "rules" : [
       {
         "action" : "predefined",

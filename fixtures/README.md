@@ -40,8 +40,9 @@ secrets, since the pattern is written down here.
 
 New golden variants added by F13: `singbox/wireguard` (one WireGuard tunnel, peer by IP),
 `singbox/proxy-links` (one tunnel of each link kind), `singbox/default-wireguard` (a
-WireGuard tunnel as the default, DNS through the endpoint, peer by name so the
-`domain_resolver` fallback is covered — see design/04-tunnels.md).
+WireGuard tunnel as the default with a named peer). The `wireguard-ddns` case keeps
+the peer hostname despite a stale IP in the input and covers tunnel and group routes
+and proxy ports with separate peer and destination resolvers.
 
 F24 compatibility reference: `legacy-f23/singbox/` is an immutable copy of the 22
 pre-F24 schema-3 inputs and output sets. Do not regenerate it. Swift replays these inputs

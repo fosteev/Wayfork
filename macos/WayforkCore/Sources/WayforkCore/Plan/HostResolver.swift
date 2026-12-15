@@ -3,18 +3,17 @@ import Foundation
 /// Resolves the OpenVPN servers' hostnames for the plan (docs/design/03-routing.md, "Notes on
 /// specific choices"). Blocking `getaddrinfo`: call it off the main actor.
 public enum HostResolver {
-    /// Non-literal OpenVPN, WireGuard and XHTTP VLESS server hosts, lowercased, unique, in store order.
+    /// Only external processes need host routes. sing-box resolves WireGuard peers itself.
     public static func serverHosts(in store: Store) -> [String] {
         var hosts: [String] = []
         for tunnel in store.tunnels where tunnel.isEnabled {
             let candidates: [String]
             switch tunnel.kind {
             case .openVPN(let meta): candidates = meta.remotes.map(\.host)
-            case .wireGuard(let meta): candidates = meta.peers.map(\.host)
             // xray, not sing-box, dials an XHTTP server, and its lookup must reach a real
             // address (see `SingBoxConfigGenerator.directServers`).
             case .vless(let meta): candidates = meta.usesXray ? [meta.server] : []
-            case .shadowsocks, .trojan, .vmess: candidates = []
+            case .wireGuard, .shadowsocks, .trojan, .vmess: candidates = []
             }
             for candidate in candidates
             where candidate.contains("/") || IPv4Prefix(candidate)?.isHost != true {
@@ -47,8 +46,7 @@ public enum HostResolver {
             // (F12), which answers with a fake IP for every name that is not yet in the
             // config's "server hosts → dns-direct" rule — the case on the first apply after
             // a tunnel is added. Such an answer is a name in disguise, never a server
-            // address: pinning it as a WireGuard peer would dial the TUN in circles. The
-            // Dart client has always filtered them; this is the Swift twin.
+            // address to put in the direct route.
             let addresses = resolveIPv4(host).filter { !FakeIPIndex.isFakeIP($0) }
             if !addresses.isEmpty { result[host] = addresses }
         }

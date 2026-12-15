@@ -104,7 +104,7 @@ public enum RuntimePlanBuilder {
         bundlePath + "/Contents/Resources/rulesets/block-ads.srs"
     }
 
-    /// `resolvedServerAddresses`: IPv4 addresses of OpenVPN and WireGuard server hosts from
+    /// `resolvedServerAddresses`: IPv4 addresses of OpenVPN and XHTTP server hosts from
     /// `HostResolver.resolveIPv4(HostResolver.serverHosts(in: store))`; empty when the
     /// caller could not resolve (the servers are then matched by name only).
     /// `systemDNSServers`: `SystemDNS.Snapshot.routable(override:)`, routed into the TUN by

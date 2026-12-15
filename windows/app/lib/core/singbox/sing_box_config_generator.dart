@@ -270,9 +270,30 @@ abstract final class SingBoxConfigGenerator {
       {'action': 'sniff'},
       {'protocol': 'dns', 'action': 'hijack-dns'},
     ];
-    // F17: one `mixed` inbound per enabled local proxy port, and a rule that
-    // sends whatever came in through it to that exit before any domain rule,
-    // exception or block list can redirect it.
+    // Peer DNS must work while WireGuard is down. Resolve destinations through
+    // their exit before routing, including local proxies and WireGuard groups.
+    final wireGuard = routed.where((tunnel) => tunnel.kind.wireGuard != null);
+    final wireGuardIDs = wireGuard.map((tunnel) => tunnel.id).toSet();
+    final wireGuardGroups = routedGroups.where(
+      (group) => group.members.any(wireGuardIDs.contains),
+    );
+    final resolveExits = {
+      for (final tunnel in wireGuard) tunnel.outboundTag,
+      for (final group in wireGuardGroups) group.outboundTag,
+    };
+    void appendRoute(Map<String, Object?> match, String tag) {
+      if (resolveExits.contains(tag)) {
+        routeRules.add({
+          ...match,
+          'action': 'resolve',
+          'server': 'dns-$tag',
+          'strategy': 'ipv4_only',
+        });
+      }
+      routeRules.add({...match, 'outbound': tag});
+    }
+
+    // F17: local proxy ports take precedence over exceptions and block lists.
     final proxyInbounds = <Map<String, Object?>>[];
     final proxyExits = <(String, LocalProxy?)>[
       for (final tunnel in routed) (tunnel.outboundTag, tunnel.localProxy),
@@ -282,10 +303,9 @@ abstract final class SingBoxConfigGenerator {
       if (proxy == null || !proxy.isEnabled) continue;
       final tag = LocalProxy.inboundTag(outboundTag);
       proxyInbounds.add(mixedInbound(tag: tag, port: proxy.port));
-      routeRules.add({
+      appendRoute({
         'inbound': [tag],
-        'outbound': outboundTag,
-      });
+      }, outboundTag);
     }
     if (input.systemDNSServers.isNotEmpty) {
       // Refuse cached DDR upgrades before any rule can route them elsewhere.
@@ -322,12 +342,11 @@ abstract final class SingBoxConfigGenerator {
     ];
     void appendRows(Iterable<ResolvedRule> selected) {
       for (final row in selected) {
-        routeRules.add({
+        appendRoute({
           'rule_set': [row.tag],
-          'outbound': row.outboundTag,
           if (row.rule.network != null)
             'network': [row.rule.network!.jsonValue],
-        });
+        }, row.outboundTag);
         ruleSetRefs.add(localRuleSet(tag: row.tag, path: row.fileName));
       }
     }
@@ -384,12 +403,7 @@ abstract final class SingBoxConfigGenerator {
           final keys = input.wireGuardKeys[tunnel.id];
           if (keys != null) {
             endpoints.add(
-              wireGuardEndpoint(
-                meta,
-                tag: tunnel.outboundTag,
-                secrets: keys,
-                resolved: input.resolvedServerAddresses,
-              ),
+              wireGuardEndpoint(meta, tag: tunnel.outboundTag, secrets: keys),
             );
           }
         case TunnelKindShadowsocks(:final meta):
@@ -445,6 +459,15 @@ abstract final class SingBoxConfigGenerator {
             'interrupt_exist_connections': false,
           });
       }
+    }
+    for (final group in wireGuardGroups) {
+      if (group.id == defaultExit?.id) continue;
+      dnsServers.add({
+        'type': 'tls',
+        'tag': 'dns-${group.outboundTag}',
+        'server': defaultTunnelDoTServer,
+        'detour': group.outboundTag,
+      });
     }
     appendRows(rows.where((row) => !row.isException));
     routeRules.add({'ip_is_private': true, 'outbound': 'direct'});
@@ -545,7 +568,6 @@ abstract final class SingBoxConfigGenerator {
       // The TUN and tunnels are IPv4-only; suppressing AAAA avoids unusable
       // IPv6 answers after the TUN owns the IPv6 default route.
       'strategy': 'ipv4_only',
-      'independent_cache': true,
       // Real-answer name mappings keep unsniffable flows to Direct exceptions
       // out of the default tunnel; without one they only let a poisoned ISP
       // answer mislabel raw-IP flows (H4, docs/design/03-routing.md).
@@ -716,26 +738,10 @@ abstract final class SingBoxConfigGenerator {
     WireGuardMeta meta, {
     required String tag,
     required WireGuardSecrets secrets,
-    Map<String, List<String>> resolved = const {},
   }) {
-    var everyPeerIsLiteral = true;
     final peers = meta.peers.map((peer) {
-      String address;
-      if (_isIPv4Literal(peer.host)) {
-        address = peer.host;
-      } else {
-        final resolvedAddresses =
-            resolved[peer.host] ?? resolved[peer.host.toLowerCase()];
-        final first = resolvedAddresses?.firstOrNull;
-        if (first != null && _isIPv4Literal(first)) {
-          address = first;
-        } else {
-          address = peer.host;
-          everyPeerIsLiteral = false;
-        }
-      }
       return <String, Object?>{
-        'address': address,
+        'address': peer.host,
         'port': peer.port,
         'public_key': peer.publicKey,
         if (peer.hasPresharedKey && secrets.presharedKey != null)
@@ -752,9 +758,11 @@ abstract final class SingBoxConfigGenerator {
       if (meta.mtu != null) 'mtu': meta.mtu,
       'address': meta.addresses,
       'private_key': secrets.privateKey,
-      'domain_resolver': everyPeerIsLiteral
-          ? {'server': 'dns-$tag', 'strategy': 'ipv4_only'}
-          : 'dns-direct',
+      'domain_resolver': {
+        'server': 'dns-direct',
+        'strategy': 'ipv4_only',
+        'disable_cache': true,
+      },
       'peers': peers,
     };
   }

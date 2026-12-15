@@ -1,7 +1,6 @@
 {
   "dns" : {
     "final" : "dns-t-00000000-0000-4000-8000-000000000002",
-    "independent_cache" : true,
     "reverse_mapping" : true,
     "rules" : [
       {
@@ -105,7 +104,11 @@
       "address" : [
         "10.9.0.2/32"
       ],
-      "domain_resolver" : "dns-direct",
+      "domain_resolver" : {
+        "disable_cache" : true,
+        "server" : "dns-direct",
+        "strategy" : "ipv4_only"
+      },
       "mtu" : 1420,
       "peers" : [
         {
@@ -257,6 +260,14 @@
         "rule_set" : [
           "rules-r-00000000-0000-4000-8000-000000000101"
         ]
+      },
+      {
+        "action" : "resolve",
+        "rule_set" : [
+          "rules-r-00000000-0000-4000-8000-000000000102"
+        ],
+        "server" : "dns-t-00000000-0000-4000-8000-000000000002",
+        "strategy" : "ipv4_only"
       },
       {
         "outbound" : "t-00000000-0000-4000-8000-000000000002",
