@@ -54,6 +54,7 @@ part 'app_model_exits.dart';
 part 'app_model_features.dart';
 part 'app_model_groups.dart';
 part 'app_model_import_export.dart';
+part 'app_model_probe.dart';
 part 'app_model_rules.dart';
 part 'app_model_lists.dart';
 part 'app_model_tunnels.dart';
@@ -175,6 +176,11 @@ final class AppModel extends ChangeNotifier {
   /// Last known per-tunnel latency (F14), preserved across brief sing-box
   /// restarts so toggling one tunnel does not blank the others.
   Map<String, LatencySample> _cachedLatency = const {};
+  String? _activeProbeKey;
+  final Map<String, HostProbeState> _probeStates = {};
+  BatchProbeProgress? _batchProbe;
+  int _batchProbeToken = 0;
+  int _probeVersion = 0;
 
   /// F20: samples of `traffic.exits`, oldest first, trimmed to a bit over
   /// the ring window — answers *Last 5 min*.
@@ -1003,7 +1009,10 @@ final class AppModel extends ChangeNotifier {
     _trafficStaleTimer?.cancel();
     _trafficStaleTimer = null;
     _traffic = null;
-    if (!keepLatency) _cachedLatency = const {};
+    if (!keepLatency) {
+      _cachedLatency = const {};
+      _clearAllProbes();
+    }
   }
 
   /// F12: the service's hold on the system resolver, as it changes.

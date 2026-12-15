@@ -367,10 +367,66 @@ public enum LatencyProbe {
     public static let url = "https://cp.cloudflare.com/generate_204"
     public static let interval: TimeInterval = 10
     public static let timeout: TimeInterval = 5
+    /// Timeout for an on-demand host probe from the Rules tester (docs/design/07-rule-testing.md).
+    public static let onDemandTimeout: TimeInterval = 10
     /// 2 minutes at `interval`.
     public static let historyLength = 12
     /// Failures in a row that mark a tunnel *unreachable*.
     public static let failureThreshold = 3
+}
+
+/// Request for an on-demand probe through a specific sing-box outbound (F14 / L2).
+public struct ProbeRequest: Codable, Sendable, Hashable {
+    public var host: String
+    public var exitTag: String
+
+    public init(host: String, exitTag: String) {
+        self.host = host
+        self.exitTag = exitTag
+    }
+}
+
+/// Failure categories returned by `ProbeResult`.
+public enum ProbeErrorKind: String, Error, Codable, Sendable, Hashable {
+    case invalidHost
+    case invalidExit
+    case notRunning
+    case busy
+    case timeout
+    case failed
+}
+
+/// Reply from an on-demand host probe (`WayforkDaemonXPC.probe`).
+public struct ProbeResult: Codable, Sendable, Hashable {
+    public var ok: Bool
+    /// Round-trip delay reported by sing-box when `ok` is true.
+    public var milliseconds: Int?
+    /// Active tunnel UUID when `exitTag` is a group (`g-<id>`) and sing-box reported `now`.
+    public var activeMember: String?
+    public var error: ProbeErrorKind?
+    public var message: String?
+
+    public init(
+        ok: Bool,
+        milliseconds: Int? = nil,
+        activeMember: String? = nil,
+        error: ProbeErrorKind? = nil,
+        message: String? = nil
+    ) {
+        self.ok = ok
+        self.milliseconds = milliseconds
+        self.activeMember = activeMember
+        self.error = error
+        self.message = message
+    }
+
+    public static func success(milliseconds: Int, activeMember: String? = nil) -> ProbeResult {
+        ProbeResult(ok: true, milliseconds: milliseconds, activeMember: activeMember)
+    }
+
+    public static func failure(_ error: ProbeErrorKind, message: String? = nil) -> ProbeResult {
+        ProbeResult(ok: false, error: error, message: message)
+    }
 }
 
 /// One domain that went the default way — direct, or through the default tunnel — with the

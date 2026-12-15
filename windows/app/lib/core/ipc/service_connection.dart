@@ -22,6 +22,7 @@ abstract final class ServiceMethod {
   static const stop = 'stop';
   static const reconnect = 'reconnect';
   static const collectDiagnostics = 'collectDiagnostics';
+  static const probe = 'probe';
 }
 
 abstract final class ServiceEvent {
@@ -191,6 +192,10 @@ final class ServiceConnection {
       DaemonDiagnostics.fromJson(
         _object(await call(ServiceMethod.collectDiagnostics)),
       );
+
+  Future<ProbeResult> probe(ProbeRequest request) async => ProbeResult.fromJson(
+    _object(await call(ServiceMethod.probe, params: request.toJson())),
+  );
 
   /// Sends one request and returns its raw `result`.
   Future<Object?> call(String method, {Object? params}) async {

@@ -60,6 +60,13 @@ sealed class RuleTarget {
   /// The tunnel or group id; null for Direct.
   String? get exitID => tunnelID ?? groupID;
   bool get isDirect;
+
+  /// sing-box outbound tag (`direct`, `t-<id>`, or `g-<id>`).
+  String get outboundTag => switch (this) {
+    RuleTargetDirect() => 'direct',
+    RuleTargetTunnel(:final tunnelID) => 't-$tunnelID',
+    RuleTargetGroup(:final groupID) => 'g-$groupID',
+  };
 }
 
 /// A rule routed through a tunnel group (F16).
@@ -231,6 +238,20 @@ final class Rule {
   bool get isException => target?.isDirect == true;
   bool get isApp => match.isApp;
   bool get isIP => match.isIP;
+
+  /// Concrete hostname suitable for an on-demand probe (F14 / L2), or null for
+  /// app, IP, single-label, or mid-pattern wildcard rules. Leading `*.`
+  /// wildcards probe the apex domain so rules like `*.example.com` can be tested.
+  String? get probeHost => switch (match) {
+    RuleMatch.exact ||
+    RuleMatch.suffix => pattern.contains('.') ? pattern : null,
+    RuleMatch.wildcard => () {
+      if (!pattern.startsWith('*.')) return null;
+      final apex = pattern.substring(2);
+      return !apex.contains('*') && apex.contains('.') ? apex : null;
+    }(),
+    RuleMatch.app || RuleMatch.ip => null,
+  };
 
   Map<String, Object?> toJson() => {
     'id': Uuid.encode(id),

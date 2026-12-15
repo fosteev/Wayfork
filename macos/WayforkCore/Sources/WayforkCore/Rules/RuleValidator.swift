@@ -228,13 +228,7 @@ public struct ResolvedRule: Sendable, Hashable {
     public var listID: UUID
     public var target: RuleTarget
     public var isException: Bool
-    public var outboundTag: String {
-        switch target {
-        case .direct: "direct"
-        case .tunnel(let id): "t-" + id.uuidString.lowercased()
-        case .group(let id): "g-" + id.uuidString.lowercased()
-        }
-    }
+    public var outboundTag: String { target.outboundTag }
     public var tag: String { "rules-r-" + rule.id.uuidString.lowercased() }
     public var fileName: String { tag + ".json" }
 }

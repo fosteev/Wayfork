@@ -151,6 +151,8 @@ final class ServiceClient {
       _current.reconnect(tunnelID);
   Future<DaemonDiagnostics> collectDiagnostics() async =>
       _current.collectDiagnostics();
+  Future<ProbeResult> probe(ProbeRequest request) async =>
+      _current.probe(request);
 
   ServiceConnection get _current {
     final connection = _connection;

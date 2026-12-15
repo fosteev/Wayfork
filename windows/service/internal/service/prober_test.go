@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/http"
@@ -120,5 +121,78 @@ func TestLatencyProberPreservesHistoryAcrossRestart(t *testing.T) {
 	prober.Reset()
 	if len(prober.Current()) != 0 {
 		t.Fatalf("expected Reset to clear all samples, got %+v", prober.Current())
+	}
+}
+
+func TestLatencyProberOnDemandProbeHost(t *testing.T) {
+	gate := make(chan struct{})
+	started := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/proxies/g-grp/delay":
+			if r.URL.Query().Get("url") != "https://example.com/" {
+				http.Error(w, "bad url", http.StatusBadRequest)
+				return
+			}
+			_, _ = w.Write([]byte(`{"delay":145}`))
+		case "/proxies/g-grp":
+			_, _ = w.Write([]byte(`{"now":"t-m1","all":["t-m1"]}`))
+		case "/proxies/direct/delay":
+			switch r.URL.Query().Get("url") {
+			case "https://slow.example/":
+				started <- struct{}{}
+				<-gate
+				_, _ = w.Write([]byte(`{"delay":88}`))
+			case "https://timeout.example/":
+				w.WriteHeader(http.StatusGatewayTimeout)
+				_, _ = w.Write([]byte(`{"message":"context deadline exceeded"}`))
+			default:
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(`{"message":"connection refused"}`))
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	var port int
+	_, _ = fmt.Sscanf(server.URL, "http://127.0.0.1:%d", &port)
+	endpoint := core.ClashAPIEndpoint{Port: uint16(port), Secret: "sec"}
+	hub := NewHub("", SystemClock)
+	prober := NewLatencyProber(hub, SystemClock)
+
+	// Group probe returns delay + activeMember.
+	res := prober.ProbeHost(context.Background(), core.ValidatedProbe{Host: "example.com", ExitTag: "g-grp", IsGroup: true}, endpoint)
+	if !res.OK || res.Milliseconds == nil || *res.Milliseconds != 145 || res.ActiveMember != "m1" {
+		t.Fatalf("group probe = %+v", res)
+	}
+
+	// Timeout classification.
+	res = prober.ProbeHost(context.Background(), core.ValidatedProbe{Host: "timeout.example", ExitTag: "direct"}, endpoint)
+	if res.OK || res.Error != core.ProbeErrorTimeout {
+		t.Fatalf("timeout probe = %+v", res)
+	}
+
+	// Failed classification with message.
+	res = prober.ProbeHost(context.Background(), core.ValidatedProbe{Host: "refused.example", ExitTag: "direct"}, endpoint)
+	if res.OK || res.Error != core.ProbeErrorFailed || res.Message != "connection refused" {
+		t.Fatalf("refused probe = %+v", res)
+	}
+
+	// Rate-limit: second concurrent probe returns busy.
+	done := make(chan core.ProbeResult, 1)
+	go func() {
+		done <- prober.ProbeHost(context.Background(), core.ValidatedProbe{Host: "slow.example", ExitTag: "direct"}, endpoint)
+	}()
+	<-started
+	busy := prober.ProbeHost(context.Background(), core.ValidatedProbe{Host: "example.com", ExitTag: "direct"}, endpoint)
+	close(gate)
+	first := <-done
+	if busy.OK || busy.Error != core.ProbeErrorBusy {
+		t.Fatalf("concurrent probe should be busy, got %+v", busy)
+	}
+	if !first.OK || first.Milliseconds == nil || *first.Milliseconds != 88 {
+		t.Fatalf("first probe = %+v", first)
 	}
 }

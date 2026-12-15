@@ -68,6 +68,7 @@ class _RulesPageState extends State<RulesPage> {
   int _lastMissingSecretCount = -1;
   String? _lastPreferredList;
   int _lastRecentCount = -1;
+  int _lastProbeVersion = -1;
 
   _DetailMode _mode = _DetailMode.list;
   String? _selectedListID;
@@ -118,6 +119,7 @@ class _RulesPageState extends State<RulesPage> {
     _lastMissingSecretCount = model.missingSecrets.length;
     _lastPreferredList = model.listPreferences.lastUsed;
     _lastRecentCount = model.recentHosts.length;
+    _lastProbeVersion = model.probeVersion;
   }
 
   /// Ignore 1 s traffic-only notifications here so inline editing and the rule
@@ -132,6 +134,7 @@ class _RulesPageState extends State<RulesPage> {
         !identical(model.listRouteUndo, _lastUndo) ||
         model.missingSecrets.length != _lastMissingSecretCount ||
         model.listPreferences.lastUsed != _lastPreferredList ||
+        model.probeVersion != _lastProbeVersion ||
         (_mode == _DetailMode.recent &&
             model.recentHosts.length != _lastRecentCount);
     if (!structuralChanged) return;
@@ -1746,6 +1749,43 @@ class _ListDetailHeaderState extends State<_ListDetailHeader> {
             ),
           ),
           const SizedBox(width: 8),
+          if (widget.model.batchProbe case final batch?
+              when batch.listID == list.id) ...[
+            const SizedBox(
+              width: 12,
+              height: 12,
+              child: ProgressRing(strokeWidth: 1.75),
+            ),
+            const SizedBox(width: 5),
+            SecondaryText('${batch.completed}/${batch.total}'),
+            const SizedBox(width: 6),
+            Tooltip(
+              message: 'Stop testing sites in ${list.name}',
+              child: Button(
+                key: ValueKey('list-stop-test-${list.id}'),
+                onPressed: widget.model.stopBatchProbe,
+                child: const Text('Stop'),
+              ),
+            ),
+          ] else ...[
+            () {
+              final disabledReason = widget.model.batchProbeDisabledReason(
+                list,
+              );
+              return Tooltip(
+                message:
+                    disabledReason ?? 'Test all enabled sites in ${list.name}',
+                child: Button(
+                  key: ValueKey('list-test-all-${list.id}'),
+                  onPressed: disabledReason == null
+                      ? () => unawaited(widget.model.runBatchProbe(list))
+                      : null,
+                  child: const Text('Test all'),
+                ),
+              );
+            }(),
+          ],
+          const SizedBox(width: 8),
           RuleRouteMenu(
             key: ValueKey('list-route-menu-${list.id}'),
             model: widget.model,
@@ -1894,6 +1934,8 @@ class _RuleTableHeader extends StatelessWidget {
               child: SecondaryText('Traffic'),
             ),
           ),
+          const SizedBox(width: 8),
+          const SizedBox(width: 48),
           const SizedBox(width: 28),
         ],
       ),
@@ -2196,6 +2238,11 @@ class _RuleRowState extends State<_RuleRow> {
   void _showRowMenu({Offset? position}) {
     final model = widget.model;
     final rule = widget.rule;
+    final probeHost = rule.probeHost;
+    final effectiveTarget =
+        rule.target ?? _resolvedListTarget(model.store, widget.list.target);
+    final probeKey = AppModelProbe.ruleProbeKey(rule.id);
+    final probeDisabled = model.probeDisabledReason(effectiveTarget) != null;
     final others = widget.orderedLists
         .where((l) => l.id != widget.list.id)
         .toList(growable: false);
@@ -2204,6 +2251,24 @@ class _RuleRowState extends State<_RuleRow> {
         position: position,
         builder: (flyoutContext) => MenuFlyout(
           items: [
+            if (probeHost != null) ...[
+              MenuFlyoutItem(
+                text: Text('Test $probeHost'),
+                onPressed: probeDisabled
+                    ? null
+                    : () {
+                        Navigator.of(flyoutContext).pop();
+                        unawaited(
+                          model.runHostProbe(
+                            key: probeKey,
+                            host: probeHost,
+                            target: effectiveTarget,
+                          ),
+                        );
+                      },
+              ),
+              const MenuFlyoutSeparator(),
+            ],
             if (rule.isApp)
               MenuFlyoutItem(
                 text: const Text('Show in Explorer'),
@@ -2514,6 +2579,37 @@ class _RuleRowState extends State<_RuleRow> {
                       padding: const EdgeInsets.only(top: 1),
                       child: Tooltip(message: note, child: SecondaryText(note)),
                     ),
+                  if (rule.probeHost case final host?)
+                    if (model.probeState(AppModelProbe.ruleProbeKey(rule.id))
+                        case final probeState?)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: _HostProbeStatusLine(
+                          state: probeState,
+                          retryDisabledReason: model.probeDisabledReason(
+                            rule.target ??
+                                _resolvedListTarget(
+                                  model.store,
+                                  widget.list.target,
+                                ),
+                          ),
+                          onRetry: () => unawaited(
+                            model.runHostProbe(
+                              key: AppModelProbe.ruleProbeKey(rule.id),
+                              host: host,
+                              target:
+                                  rule.target ??
+                                  _resolvedListTarget(
+                                    model.store,
+                                    widget.list.target,
+                                  ),
+                            ),
+                          ),
+                          onDismiss: () => model.clearProbe(
+                            AppModelProbe.ruleProbeKey(rule.id),
+                          ),
+                        ),
+                      ),
                 ],
               ),
             ),
@@ -2528,6 +2624,26 @@ class _RuleRowState extends State<_RuleRow> {
               ruleID: rule.id,
               isActive: widget.list.isEnabled && rule.isEnabled,
               compact: widget.compactTraffic,
+            ),
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 48,
+              child: switch (rule.probeHost) {
+                final host? => Align(
+                  alignment: Alignment.centerRight,
+                  child: _RuleProbeButton(
+                    key: ValueKey('row-test-${rule.id}'),
+                    model: model,
+                    host: host,
+                    target:
+                        rule.target ??
+                        _resolvedListTarget(model.store, widget.list.target),
+                    probeKey: AppModelProbe.ruleProbeKey(rule.id),
+                    highlighted: _hovered || widget.isSelected,
+                  ),
+                ),
+                null => const SizedBox.shrink(),
+              },
             ),
             const SizedBox(width: 4),
             SizedBox(
@@ -3211,6 +3327,9 @@ class _RouteTraceCard extends StatelessWidget {
     }
 
     final note = caveat();
+    final isDomain = trace.kind == RuleTraceQueryKind.domain;
+    final probeKey = AppModelProbe.traceProbeKey(trace.query, trace.target);
+    final probeState = isDomain ? model.probeState(probeKey) : null;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
       decoration: BoxDecoration(
@@ -3245,6 +3364,17 @@ class _RouteTraceCard extends StatelessWidget {
                   ],
                 ),
               ),
+              if (isDomain) ...[
+                const SizedBox(width: 8),
+                _RuleProbeButton(
+                  key: const ValueKey('trace-test-button'),
+                  model: model,
+                  host: trace.query,
+                  target: trace.target,
+                  probeKey: probeKey,
+                  highlighted: true,
+                ),
+              ],
               if (trace.winner case final winner?) ...[
                 const SizedBox(width: 8),
                 HoverButton(
@@ -3280,9 +3410,217 @@ class _RouteTraceCard extends StatelessWidget {
                 maxLines: 2,
               ),
             ),
+          if (probeState != null)
+            Padding(
+              padding: const EdgeInsets.only(left: 14, top: 4),
+              child: _HostProbeStatusLine(
+                state: probeState,
+                retryDisabledReason: model.probeDisabledReason(trace.target),
+                onRetry: () => unawaited(
+                  model.runHostProbe(
+                    key: probeKey,
+                    host: trace.query,
+                    target: trace.target,
+                  ),
+                ),
+                onDismiss: () => model.clearProbe(probeKey),
+              ),
+            ),
         ],
       ),
     );
+  }
+}
+
+class _RuleProbeButton extends StatelessWidget {
+  const _RuleProbeButton({
+    required this.model,
+    required this.host,
+    required this.target,
+    required this.probeKey,
+    required this.highlighted,
+    super.key,
+  });
+
+  final AppModel model;
+  final String host;
+  final RuleTarget target;
+  final String probeKey;
+  final bool highlighted;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = FluentTheme.of(context);
+    final accent = theme.accentColor.defaultBrushFor(theme.brightness);
+    final exitName = target.isDirect ? 'Direct' : model.targetName(target);
+    final state = model.probeState(probeKey);
+    if (state != null && state.isRunning) {
+      return Tooltip(
+        message: 'Testing $host via $exitName…',
+        child: const SizedBox(
+          width: 14,
+          height: 14,
+          child: ProgressRing(strokeWidth: 2),
+        ),
+      );
+    }
+    final disabledReason = model.probeDisabledReason(target);
+    final enabled = disabledReason == null;
+    return Tooltip(
+      message: disabledReason ?? 'Test $host via $exitName',
+      child: HoverButton(
+        onPressed: enabled
+            ? () => unawaited(
+                model.runHostProbe(key: probeKey, host: host, target: target),
+              )
+            : null,
+        builder: (context, states) {
+          final hovered = enabled && states.isHovered;
+          return Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+            decoration: BoxDecoration(
+              color: hovered
+                  ? accent.withValues(alpha: 0.12)
+                  : theme.resources.subtleFillColorSecondary.withValues(
+                      alpha: highlighted ? 0.8 : 0.4,
+                    ),
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(
+                color: hovered
+                    ? accent.withValues(alpha: 0.4)
+                    : theme.resources.controlStrokeColorDefault.withValues(
+                        alpha: highlighted ? 0.9 : 0.45,
+                      ),
+              ),
+            ),
+            child: Text(
+              'Test',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+                color: !enabled
+                    ? theme.resources.textFillColorDisabled
+                    : hovered
+                    ? accent
+                    : highlighted
+                    ? theme.resources.textFillColorPrimary
+                    : theme.resources.textFillColorSecondary,
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _HostProbeStatusLine extends StatelessWidget {
+  const _HostProbeStatusLine({
+    required this.state,
+    required this.retryDisabledReason,
+    required this.onRetry,
+    required this.onDismiss,
+  });
+
+  final HostProbeState state;
+  final String? retryDisabledReason;
+  final VoidCallback onRetry;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = FluentTheme.of(context);
+    final accent = theme.accentColor.defaultBrushFor(theme.brightness);
+    final success = theme.resources.systemFillColorSuccess;
+    final caution = theme.resources.systemFillColorCaution;
+
+    Widget dismissButton() => Tooltip(
+      message: 'Dismiss test result',
+      child: HoverButton(
+        onPressed: onDismiss,
+        builder: (context, states) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
+          child: Icon(
+            FluentIcons.chrome_close,
+            size: 8.5,
+            color: states.isHovered
+                ? theme.resources.textFillColorPrimary
+                : theme.resources.textFillColorTertiary,
+          ),
+        ),
+      ),
+    );
+
+    return switch (state) {
+      HostProbeRunning(:final host, :final exitName) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const SizedBox(
+            width: 10,
+            height: 10,
+            child: ProgressRing(strokeWidth: 1.75),
+          ),
+          const SizedBox(width: 5),
+          Flexible(child: SecondaryText('Testing $host via $exitName…')),
+        ],
+      ),
+      HostProbeReachable(
+        :final exitName,
+        :final memberName,
+        :final milliseconds,
+      ) =>
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(FluentIcons.completed_solid, size: 11, color: success),
+            const SizedBox(width: 5),
+            Flexible(
+              child: SecondaryText(
+                'Reachable · $milliseconds ms via '
+                '${memberName == null ? exitName : '$exitName ($memberName)'}',
+              ),
+            ),
+            const SizedBox(width: 4),
+            dismissButton(),
+          ],
+        ),
+      HostProbeFailed(:final reason) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(FluentIcons.info_solid, size: 11, color: caution),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Tooltip(
+              message: reason,
+              child: SecondaryText(
+                'Failed · $reason',
+                color: caution,
+                maxLines: 2,
+              ),
+            ),
+          ),
+          if (retryDisabledReason == null) ...[
+            const SizedBox(width: 6),
+            HoverButton(
+              onPressed: onRetry,
+              builder: (context, states) => Text(
+                'Retry',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  color: accent,
+                  decoration: states.isHovered
+                      ? TextDecoration.underline
+                      : null,
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(width: 4),
+          dismissButton(),
+        ],
+      ),
+    };
   }
 }
 

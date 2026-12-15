@@ -979,8 +979,98 @@ abstract final class LatencyProbe {
   static const timeout = Duration(
     seconds: SingBoxConstants.probeTimeoutSeconds,
   );
+  static const onDemandTimeout = Duration(
+    seconds: SingBoxConstants.onDemandProbeTimeoutSeconds,
+  );
   static const historyLength = SingBoxConstants.probeHistoryLength;
   static const failureThreshold = SingBoxConstants.probeFailureThreshold;
+}
+
+/// Request for an on-demand HTTPS delay probe through `exitTag` (F14 / L2).
+final class ProbeRequest {
+  const ProbeRequest({required this.host, required this.exitTag});
+
+  factory ProbeRequest.fromJson(Map<String, Object?> json) => ProbeRequest(
+    host: _string(json, 'host'),
+    exitTag: _string(json, 'exitTag'),
+  );
+
+  final String host;
+  final String exitTag;
+
+  Map<String, Object?> toJson() => {'host': host, 'exitTag': exitTag};
+
+  @override
+  bool operator ==(Object other) =>
+      other is ProbeRequest && host == other.host && exitTag == other.exitTag;
+
+  @override
+  int get hashCode => Object.hash(host, exitTag);
+}
+
+/// Failure kinds returned by `ProbeResult`.
+enum ProbeErrorKind {
+  invalidHost('invalidHost'),
+  invalidExit('invalidExit'),
+  notRunning('notRunning'),
+  busy('busy'),
+  timeout('timeout'),
+  failed('failed');
+
+  const ProbeErrorKind(this.jsonValue);
+  final String jsonValue;
+
+  static ProbeErrorKind? fromJson(Object? value) {
+    if (value is! String) return null;
+    for (final kind in values) {
+      if (kind.jsonValue == value) return kind;
+    }
+    return ProbeErrorKind.failed;
+  }
+}
+
+/// Reply from `ServiceMethod.probe`.
+final class ProbeResult {
+  const ProbeResult({
+    required this.ok,
+    this.milliseconds,
+    this.activeMember,
+    this.error,
+    this.message,
+  });
+
+  const ProbeResult.success({required int milliseconds, String? activeMember})
+    : this(ok: true, milliseconds: milliseconds, activeMember: activeMember);
+
+  const ProbeResult.failure(ProbeErrorKind error, {String? message})
+    : this(ok: false, error: error, message: message);
+
+  factory ProbeResult.fromJson(Map<String, Object?> json) {
+    final member = _optionalString(json, 'activeMember');
+    final message = _optionalString(json, 'message');
+    return ProbeResult(
+      ok: _bool(json, 'ok'),
+      milliseconds: json['milliseconds'] as int?,
+      activeMember: member == null || member.isEmpty ? null : member,
+      error: ProbeErrorKind.fromJson(json['error']),
+      message: message == null || message.isEmpty ? null : message,
+    );
+  }
+
+  final bool ok;
+  final int? milliseconds;
+  final String? activeMember;
+  final ProbeErrorKind? error;
+  final String? message;
+
+  Map<String, Object?> toJson() => {
+    'ok': ok,
+    if (milliseconds != null) 'milliseconds': milliseconds,
+    if (activeMember != null && activeMember!.isNotEmpty)
+      'activeMember': activeMember,
+    if (error != null) 'error': error!.jsonValue,
+    if (message != null && message!.isNotEmpty) 'message': message,
+  };
 }
 
 /// What the service's prober knows about one tunnel (F14).

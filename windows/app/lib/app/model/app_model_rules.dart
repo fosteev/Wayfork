@@ -145,6 +145,7 @@ extension AppModelRules on AppModel {
             network: newNetwork,
           ),
         );
+        clearProbe(AppModelProbe.ruleProbeKey(id));
         return null;
     }
   }

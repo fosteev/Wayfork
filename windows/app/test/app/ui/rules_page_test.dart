@@ -2,6 +2,7 @@ import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wayfork/app/model/app_alert.dart';
+import 'package:wayfork/app/model/app_model.dart';
 import 'package:wayfork/app/ui/app_navigation.dart';
 import 'package:wayfork/app/ui/pages/rules_page.dart';
 import 'package:wayfork/core/app/running_app.dart';
@@ -528,5 +529,181 @@ void main() {
     await tester.tap(find.text('New list'));
     await tester.pumpAndSettle();
     expect(find.text('Sites and apps'), findsOneWidget);
+  });
+
+  testWidgets('row Test button probes a site rule and shows result or error', (
+    tester,
+  ) async {
+    final app = await boot(tester);
+    final workID = app.model.store.tunnels[0].id;
+    await tester.runAsync(() async {
+      await app.secrets.write(
+        sampleOpenVPNConfig,
+        SecretKey(SecretKind.ovpn, workID),
+      );
+      await app.model.recomputeMissingSecrets();
+      app.service.current.pushStatus(
+        RuntimeStatus(
+          engine: EngineState.running(since: DateTime.utc(2026, 8, 28, 12)),
+          tunnels: {
+            workID: TunnelStateConnected(
+              interface: 'utun9',
+              since: DateTime.utc(2026, 8, 28, 12),
+            ),
+          },
+        ),
+      );
+    });
+    await pumpUntil(
+      tester,
+      () => app.model.status?.tunnels[workID] is TunnelStateConnected,
+      what: 'connected work tunnel',
+    );
+    app.service.probeResult = const ProbeResult.success(milliseconds: 184);
+
+    await tester.pumpWidget(page(app, AppNavigator()).widget);
+    await tester.pumpAndSettle();
+
+    final firstRule = app.model.store.rules.first;
+    expect(firstRule.probeHost, 'example.com');
+    await tester.tap(find.byKey(ValueKey('row-test-${firstRule.id}')));
+    await pumpUntil(
+      tester,
+      () => app.model.probeState('rule:${firstRule.id}') is HostProbeReachable,
+      what: 'row probe reachable',
+    );
+    await tester.pumpAndSettle();
+
+    expect(app.service.probed, [
+      ProbeRequest(host: 'example.com', exitTag: 't-$workID'),
+    ]);
+    expect(find.text('Reachable · 184 ms via Work'), findsOneWidget);
+
+    // Timeout failure shows clear reason and Retry button.
+    app.service.probeResult = const ProbeResult.failure(
+      ProbeErrorKind.timeout,
+      message: 'context deadline exceeded',
+    );
+    await tester.tap(find.byKey(ValueKey('row-test-${firstRule.id}')));
+    await pumpUntil(
+      tester,
+      () => app.model.probeState('rule:${firstRule.id}') is HostProbeFailed,
+      what: 'row probe failed',
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Failed · no answer in 10 s'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+  });
+
+  testWidgets('Route Trace card Test button probes the traced domain', (
+    tester,
+  ) async {
+    final app = await boot(tester);
+    final workID = app.model.store.tunnels[0].id;
+    await tester.runAsync(() async {
+      await app.secrets.write(
+        sampleOpenVPNConfig,
+        SecretKey(SecretKind.ovpn, workID),
+      );
+      await app.model.recomputeMissingSecrets();
+      app.service.current.pushStatus(
+        RuntimeStatus(
+          engine: EngineState.running(since: DateTime.utc(2026, 8, 28, 12)),
+          tunnels: {
+            workID: TunnelStateConnected(
+              interface: 'utun9',
+              since: DateTime.utc(2026, 8, 28, 12),
+            ),
+          },
+        ),
+      );
+    });
+    await pumpUntil(
+      tester,
+      () => app.model.status?.tunnels[workID] is TunnelStateConnected,
+      what: 'connected work tunnel',
+    );
+    app.service.probeResult = const ProbeResult.success(milliseconds: 97);
+
+    await tester.pumpWidget(page(app, AppNavigator()).widget);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const ValueKey('rules-search')),
+      'sub.example.com',
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('trace-test-button')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('trace-test-button')));
+    await pumpUntil(
+      tester,
+      () =>
+          app.model.probeState('trace:sub.example.com|t-$workID')
+              is HostProbeReachable,
+      what: 'trace probe reachable',
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      app.service.probed.last,
+      ProbeRequest(host: 'sub.example.com', exitTag: 't-$workID'),
+    );
+    expect(find.text('Reachable · 97 ms via Work'), findsOneWidget);
+  });
+
+  testWidgets('Test all probes every enabled site in the list sequentially', (
+    tester,
+  ) async {
+    final app = await boot(tester);
+    final workID = app.model.store.tunnels[0].id;
+    final workList = app.model.store.lists.first;
+    await tester.runAsync(() async {
+      await app.secrets.write(
+        sampleOpenVPNConfig,
+        SecretKey(SecretKind.ovpn, workID),
+      );
+      await app.model.recomputeMissingSecrets();
+      app.service.current.pushStatus(
+        RuntimeStatus(
+          engine: EngineState.running(since: DateTime.utc(2026, 8, 28, 12)),
+          tunnels: {
+            workID: TunnelStateConnected(
+              interface: 'utun9',
+              since: DateTime.utc(2026, 8, 28, 12),
+            ),
+          },
+        ),
+      );
+    });
+    await pumpUntil(
+      tester,
+      () => app.model.status?.tunnels[workID] is TunnelStateConnected,
+      what: 'connected work tunnel',
+    );
+    app.service.onProbe = (req) => req.host == 'example.com'
+        ? const ProbeResult.success(milliseconds: 111)
+        : const ProbeResult.failure(
+            ProbeErrorKind.failed,
+            message: 'connection refused',
+          );
+
+    await tester.pumpWidget(page(app, AppNavigator()).widget);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(ValueKey('list-test-all-${workList.id}')));
+    await pumpUntil(
+      tester,
+      () => !app.model.isProbing && app.service.probed.length == 2,
+      what: 'batch probe completed',
+    );
+    await tester.pumpAndSettle();
+
+    expect(app.service.probed, [
+      ProbeRequest(host: 'example.com', exitTag: 't-$workID'),
+      ProbeRequest(host: 'api.internal.example.com', exitTag: 't-$workID'),
+    ]);
+    expect(find.text('Reachable · 111 ms via Work'), findsOneWidget);
+    expect(find.text('Failed · connection refused'), findsOneWidget);
   });
 }

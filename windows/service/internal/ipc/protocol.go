@@ -35,6 +35,7 @@ const (
 	MethodCollectDiagnostics = "collectDiagnostics"
 	MethodGetConnections     = "getConnections"
 	MethodExplain            = "explain"
+	MethodProbe              = "probe"
 )
 
 // Events the service pushes (the macOS WayforkClientXPC methods, plus the hello).
@@ -98,6 +99,8 @@ type Handler interface {
 	// Explain answers `wayforkctl explain` from the currently applied plan (#2). The
 	// server has already checked that exactly one of query's fields is set.
 	Explain(ctx context.Context, query core.ExplainQuery) core.ExplainResult
+	// Probe sends one on-demand HTTPS delay probe through the requested outbound (F14 / L2).
+	Probe(ctx context.Context, request core.ProbeRequest) core.ProbeResult
 	// Subscribe registers the connection's sink for pushes until Unsubscribe.
 	Subscribe(ctx context.Context, sink Sink) core.ApplyResult
 	Unsubscribe(sink Sink)

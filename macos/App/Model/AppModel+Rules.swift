@@ -37,6 +37,7 @@ extension AppModel {
         guard let list = store.list(id: id), list.target != target else { return }
         let edit = StoreEdit.setListTarget(id: id, from: list.target, to: target)
         update { _ = edit.apply(to: &$0) }
+        clearAllProbes()
         var counts = UserDefaults.standard.dictionary(forKey: "ruleLists.switchedAt") ?? [:]
         counts[id.uuidString] = Date().timeIntervalSince1970
         UserDefaults.standard.set(counts, forKey: "ruleLists.switchedAt")
@@ -119,10 +120,12 @@ extension AppModel {
 
     func moveRules(_ ids: Set<UUID>, to listID: UUID, before target: UUID? = nil) {
         update { try? $0.moveRules(ids, to: listID, before: target) }
+        for id in ids { clearProbe(for: Self.ruleProbeKey(id)) }
     }
 
     func pinRule(_ id: UUID, to target: RuleTarget?) {
         update { try? $0.pinRule(id, to: target) }
+        clearProbe(for: Self.ruleProbeKey(id))
     }
 
     func exitDeletionImpact(_ targets: Set<RuleTarget>) -> String {
@@ -291,6 +294,7 @@ extension AppModel {
                 store.rules[index].match = match
                 store.rules[index].network = newNetwork
             }
+            clearProbe(for: Self.ruleProbeKey(id))
             return nil
         }
     }

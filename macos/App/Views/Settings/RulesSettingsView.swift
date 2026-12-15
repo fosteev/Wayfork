@@ -883,6 +883,31 @@ private struct RuleListDetailView: View {
 
             Spacer(minLength: 8)
 
+            if let batch = model.batchProbe, batch.listID == list.id {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.75)
+                    Text("\(batch.completed)/\(batch.total)")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                    Button("Stop") {
+                        model.stopBatchProbe()
+                    }
+                    .controlSize(.small)
+                    .help("Stop testing sites in \(list.name)")
+                }
+            } else {
+                let testAllDisabled = model.batchProbeDisabledReason(for: list)
+                Button("Test all") {
+                    model.runBatchProbe(for: list)
+                }
+                .controlSize(.small)
+                .disabled(testAllDisabled != nil)
+                .help(testAllDisabled ?? "Test all enabled sites in \(list.name)")
+            }
+
             ListExitMenu(target: list.target) { model.changeListRoute(list.id, to: $0) }
                 .frame(maxWidth: 185)
 
@@ -1147,6 +1172,7 @@ private enum SplitRuleColumns {
     static let traitsCompact: CGFloat = 114
     static let trafficWide: CGFloat = 118
     static let trafficCompact: CGFloat = 74
+    static let test: CGFloat = 46
     static let more: CGFloat = 24
     static let searchListCol: CGFloat = 158
 }
@@ -1170,6 +1196,7 @@ private struct RuleTableHeader: View {
                         ? SplitRuleColumns.trafficCompact : SplitRuleColumns.trafficWide,
                     alignment: .trailing
                 )
+            Color.clear.frame(width: SplitRuleColumns.test, height: 1)
             Color.clear.frame(width: SplitRuleColumns.more, height: 1)
         }
         .font(.system(size: 11, weight: .medium))
@@ -1282,6 +1309,14 @@ private struct RuleRowView: View {
         return nil
     }
 
+    private var effectiveTarget: RuleTarget {
+        rule.target ?? model.store.resolvedTarget(group.target)
+    }
+
+    private var probeKey: String {
+        AppModel.ruleProbeKey(rule.id)
+    }
+
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
             Toggle(
@@ -1310,6 +1345,18 @@ private struct RuleRowView: View {
                 isActive: group.isEnabled && rule.isEnabled,
                 compact: compactTraffic
             )
+
+            if let host = rule.probeHost {
+                RuleProbeButton(
+                    host: host,
+                    target: effectiveTarget,
+                    probeKey: probeKey,
+                    isRowHighlighted: hovered || isSelected
+                )
+                .frame(width: SplitRuleColumns.test, alignment: .trailing)
+            } else {
+                Color.clear.frame(width: SplitRuleColumns.test, height: 1)
+            }
 
             Menu {
                 rowMenuItems
@@ -1486,6 +1533,17 @@ private struct RuleRowView: View {
                     .truncationMode(.tail)
                     .help(note)
             }
+
+            if let probeHost = rule.probeHost, let probeState = model.probeState(for: probeKey) {
+                HostProbeStatusLine(
+                    state: probeState,
+                    retryDisabledReason: model.probeDisabledReason(for: effectiveTarget),
+                    onRetry: {
+                        model.runHostProbe(key: probeKey, host: probeHost, target: effectiveTarget)
+                    },
+                    onDismiss: { model.clearProbe(for: probeKey) }
+                )
+            }
         }
     }
 
@@ -1565,6 +1623,13 @@ private struct RuleRowView: View {
 
     @ViewBuilder
     private var rowMenuItems: some View {
+        if let host = rule.probeHost {
+            Button("Test \(host)") {
+                model.runHostProbe(key: probeKey, host: host, target: effectiveTarget)
+            }
+            .disabled(model.probeDisabledReason(for: effectiveTarget) != nil)
+            Divider()
+        }
         if rule.isApp {
             Button("Reveal in Finder") {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: rule.pattern)])
@@ -1744,6 +1809,135 @@ private struct CompactTag: View {
     }
 }
 
+// MARK: - On-Demand Host Probe
+
+private struct RuleProbeButton: View {
+    @Environment(AppModel.self) private var model
+    let host: String
+    let target: RuleTarget
+    let probeKey: String
+    let isRowHighlighted: Bool
+
+    @State private var buttonHovered = false
+
+    private var probeState: HostProbeState? {
+        model.probeState(for: probeKey)
+    }
+
+    private var exitName: String {
+        target.isDirect ? "Direct" : model.targetName(target)
+    }
+
+    var body: some View {
+        let disabledReason = model.probeDisabledReason(for: target)
+        if probeState?.isRunning == true {
+            ProgressView()
+                .controlSize(.mini)
+                .scaleEffect(0.75)
+                .frame(height: 20)
+                .help("Testing \(host) via \(exitName)…")
+        } else {
+            Button {
+                model.runHostProbe(key: probeKey, host: host, target: target)
+            } label: {
+                Text("Test")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(
+                        disabledReason != nil
+                            ? AnyShapeStyle(.tertiary)
+                            : buttonHovered
+                                ? AnyShapeStyle(Color.accentColor)
+                                : isRowHighlighted
+                                    ? AnyShapeStyle(.primary)
+                                    : AnyShapeStyle(.secondary)
+                    )
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(
+                        RoundedRectangle(cornerRadius: 4)
+                            .fill(
+                                buttonHovered && disabledReason == nil
+                                    ? Color.accentColor.opacity(0.12)
+                                    : Color.primary.opacity(isRowHighlighted ? 0.06 : 0.03)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 4)
+                                    .stroke(
+                                        buttonHovered && disabledReason == nil
+                                            ? Color.accentColor.opacity(0.35)
+                                            : Color.primary.opacity(isRowHighlighted ? 0.16 : 0.09),
+                                        lineWidth: 0.75
+                                    )
+                            )
+                    )
+            }
+            .buttonStyle(.plain)
+            .disabled(disabledReason != nil)
+            .onHover { buttonHovered = $0 }
+            .help(disabledReason ?? "Test \(host) via \(exitName)")
+        }
+    }
+}
+
+private struct HostProbeStatusLine: View {
+    let state: HostProbeState
+    let retryDisabledReason: String?
+    let onRetry: () -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 5) {
+            switch state {
+            case .running(let host, let exitName):
+                ProgressView()
+                    .controlSize(.mini)
+                    .scaleEffect(0.65)
+                Text("Testing \(host) via \(exitName)…")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            case .reachable(_, let exitName, let memberName, let ms):
+                let via = memberName.map { "\(exitName) (\($0))" } ?? exitName
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.green)
+                Text("Reachable · \(ms) ms via \(via)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                dismissButton
+            case .failed(_, _, let reason):
+                Image(systemName: "exclamationmark.circle.fill")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.orange)
+                Text("Failed · \(reason)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.orange)
+                    .lineLimit(2)
+                    .help(reason)
+                if retryDisabledReason == nil {
+                    Button("Retry", action: onRetry)
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
+                }
+                dismissButton
+            }
+        }
+    }
+
+    private var dismissButton: some View {
+        Button(action: onDismiss) {
+            Image(systemName: "xmark")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(.tertiary)
+        }
+        .buttonStyle(.plain)
+        .help("Dismiss test result")
+    }
+}
+
 // MARK: - Search & Route Trace View
 
 private struct RulesSearchDetailView: View {
@@ -1875,9 +2069,14 @@ private struct RouteTraceVerdictCard: View {
         trace.winner.flatMap { model.store.list(id: $0.listID) }
     }
 
+    private var probeKey: String {
+        AppModel.traceProbeKey(host: trace.query, target: trace.target)
+    }
+
     var body: some View {
         let isDirect = trace.target.isDirect
         let tint: Color = isDirect ? .green : .accentColor
+        let probeState = trace.kind == .domain ? model.probeState(for: probeKey) : nil
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 7) {
                 ExitStatusDot(
@@ -1895,6 +2094,14 @@ private struct RouteTraceVerdictCard: View {
                     .lineLimit(1)
                 CompactTag(text: winningList?.name ?? "Fallback", tint: nil)
                 Spacer(minLength: 4)
+                if trace.kind == .domain {
+                    RuleProbeButton(
+                        host: trace.query,
+                        target: trace.target,
+                        probeKey: probeKey,
+                        isRowHighlighted: true
+                    )
+                }
                 if let winner = trace.winner {
                     Button("Show →") {
                         onJump(winner.listID, winner.rule.id)
@@ -1915,6 +2122,20 @@ private struct RouteTraceVerdictCard: View {
                     .font(.system(size: 11))
                     .foregroundStyle(.orange)
                     .padding(.leading, 14)
+            }
+
+            if let probeState {
+                HostProbeStatusLine(
+                    state: probeState,
+                    retryDisabledReason: model.probeDisabledReason(for: trace.target),
+                    onRetry: {
+                        model.runHostProbe(
+                            key: probeKey, host: trace.query, target: trace.target)
+                    },
+                    onDismiss: { model.clearProbe(for: probeKey) }
+                )
+                .padding(.leading, 14)
+                .padding(.top, 2)
             }
         }
         .padding(.horizontal, 12)

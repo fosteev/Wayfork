@@ -129,6 +129,13 @@ func (c *Conn) dispatch(ctx context.Context, message Message) {
 			return
 		}
 		result = c.handler.Explain(ctx, query)
+	case MethodProbe:
+		var req core.ProbeRequest
+		if err := json.Unmarshal(message.Params, &req); err != nil {
+			result = core.ProbeFailure(core.ProbeErrorInvalidHost, "undecodable probe request")
+			break
+		}
+		result = c.handler.Probe(ctx, req)
 	default:
 		c.reply(message.ID, nil, "unknown method "+message.Method)
 		return

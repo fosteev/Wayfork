@@ -55,6 +55,15 @@ public enum RuleTarget: Sendable, Hashable {
     }
 
     public var isDirect: Bool { self == .direct }
+
+    /// sing-box outbound tag for this target (`"direct"`, `"t-<id>"`, or `"g-<id>"`).
+    public var outboundTag: String {
+        switch self {
+        case .direct: "direct"
+        case .tunnel(let id): Tunnel.outboundTagPrefix + id.uuidString.lowercased()
+        case .group(let id): TunnelGroup.outboundTagPrefix + id.uuidString.lowercased()
+        }
+    }
 }
 
 /// `pattern → target`. Rules are ordered within their group; see `Store.effectiveRules`.
@@ -94,6 +103,22 @@ public struct Rule: Codable, Sendable, Hashable, Identifiable {
     public var isApp: Bool { match.isApp }
     /// An IP rule (F11).
     public var isIP: Bool { match.isIP }
+
+    /// Concrete hostname suitable for an on-demand probe (F14), or nil for app, IP,
+    /// single-label, or mid-pattern wildcard rules. Leading `*.` wildcards probe the
+    /// apex domain so users can test rules like `*.example.com`.
+    public var probeHost: String? {
+        switch match {
+        case .exact, .suffix:
+            return pattern.contains(".") ? pattern : nil
+        case .wildcard:
+            guard pattern.hasPrefix("*.") else { return nil }
+            let apex = String(pattern.dropFirst(2))
+            return !apex.contains("*") && apex.contains(".") ? apex : nil
+        case .app, .ip:
+            return nil
+        }
+    }
 
     public init(
         id: UUID = UUID(),

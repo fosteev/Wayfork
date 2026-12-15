@@ -97,6 +97,11 @@ final class DaemonClient {
         try await call(DaemonDiagnostics.self) { proxy, reply in proxy.collectDiagnostics(reply) }
     }
 
+    func probe(_ request: ProbeRequest) async throws -> ProbeResult {
+        let data = try XPCCodec.encode(request)
+        return try await call(ProbeResult.self) { proxy, reply in proxy.probe(data, reply) }
+    }
+
     // MARK: - Plumbing
 
     private func call<T: Decodable & Sendable>(

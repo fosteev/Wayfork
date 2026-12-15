@@ -73,6 +73,11 @@ final class AppModel {
     var listRouteUndo: ListRouteUndo?
     var listUndoTask: Task<Void, Never>?
     var pendingListInput = ""
+    /// F14 / L2: on-demand host probe state keyed by rule or trace key; never persisted.
+    var activeProbeKey: String?
+    var probeStates: [String: HostProbeState] = [:]
+    var batchProbe: BatchProbeProgress?
+    var batchProbeTask: Task<Void, Never>?
     /// Set by the scenes; `openWindow` is only reachable from views.
     var windowOpener: ((String) -> Void)?
 
@@ -86,7 +91,7 @@ final class AppModel {
     private(set) var fakeIPs = FakeIPIndex()
     let secrets: any SecretStore
     private let repository: StoreRepository
-    private let client = DaemonClient()
+    let client = DaemonClient()
     private let helper = HelperInstaller()
     let guideStore = GuideStore()
     let notifier = Notifier()
@@ -772,7 +777,10 @@ final class AppModel {
         trafficStaleTask?.cancel()
         trafficStaleTask = nil
         traffic = nil
-        if !keepLatency { cachedLatency = [:] }
+        if !keepLatency {
+            cachedLatency = [:]
+            clearAllProbes()
+        }
     }
 
     /// F12: the daemon's hold on the system resolver, as it changes.

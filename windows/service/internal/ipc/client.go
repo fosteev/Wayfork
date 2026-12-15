@@ -214,3 +214,10 @@ func (c *Client) Explain(ctx context.Context, query core.ExplainQuery) (core.Exp
 	err := c.Call(ctx, MethodExplain, query, &result)
 	return result, err
 }
+
+// Probe calls probe for one on-demand host probe through request.ExitTag.
+func (c *Client) Probe(ctx context.Context, request core.ProbeRequest) (core.ProbeResult, error) {
+	var result core.ProbeResult
+	err := c.Call(ctx, MethodProbe, request, &result)
+	return result, err
+}

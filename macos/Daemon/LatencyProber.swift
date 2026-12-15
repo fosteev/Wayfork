@@ -20,11 +20,13 @@ actor LatencyProber {
 
     private let hub: ClientHub
     private let session: URLSession
+    private let onDemandSession: URLSession
     private var tracker = LatencyTracker()
     private var tunnels: TunnelSource = { [] }
     private var groups: GroupSource = { [:] }
     private var round: Task<Void, Never>?
     private var generation = 0
+    private var onDemandInFlight = false
 
     init(hub: ClientHub) {
         self.hub = hub
@@ -35,6 +37,13 @@ actor LatencyProber {
         configuration.timeoutIntervalForResource = LatencyProbe.timeout + 2
         configuration.httpMaximumConnectionsPerHost = 1
         session = URLSession(configuration: configuration)
+
+        let onDemandConfig = URLSessionConfiguration.ephemeral
+        onDemandConfig.connectionProxyDictionary = [:]
+        onDemandConfig.timeoutIntervalForRequest = LatencyProbe.onDemandTimeout + 2
+        onDemandConfig.timeoutIntervalForResource = LatencyProbe.onDemandTimeout + 2
+        onDemandConfig.httpMaximumConnectionsPerHost = 1
+        onDemandSession = URLSession(configuration: onDemandConfig)
     }
 
     func setTunnelSource(_ source: @escaping TunnelSource) {
@@ -82,6 +91,60 @@ actor LatencyProber {
     /// Retry / reconnect from the card: the next round decides afresh.
     func retry(tunnel: String) {
         tracker.resetStreak(tunnel: tunnel)
+    }
+
+    /// One on-demand HTTPS delay probe through `validated.exitTag` (F14 / L2). Rate-limited
+    /// to one in flight; logs only at `debug` and never includes the host name.
+    func probeHost(_ validated: ValidatedProbe, at endpoint: ClashAPIEndpoint) async -> ProbeResult
+    {
+        guard !onDemandInFlight else {
+            return .failure(.busy, message: "another probe is already in flight")
+        }
+        onDemandInFlight = true
+        defer { onDemandInFlight = false }
+
+        let url = endpoint.delayURL(
+            outboundTag: validated.exitTag,
+            probeURL: validated.probeURL,
+            timeout: LatencyProbe.onDemandTimeout
+        )
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(endpoint.secret)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (data, response) = try await onDemandSession.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                hub.post(.debug, "probe: on-demand via \(validated.exitTag) failed (not http)")
+                return .failure(.failed, message: "not an http response")
+            }
+            guard http.statusCode == 200 else {
+                let (kind, detail) = ProbeValidation.classifyFailure(
+                    statusCode: http.statusCode, body: data)
+                hub.post(
+                    .debug,
+                    "probe: on-demand via \(validated.exitTag) \(kind.rawValue) (http \(http.statusCode))"
+                )
+                return .failure(kind, message: detail)
+            }
+            let milliseconds = try ClashDelay.decode(data)
+            let activeMember: String?
+            if validated.isGroup {
+                activeMember = await currentMember(
+                    of: validated.exitTag, at: endpoint, using: onDemandSession
+                )
+                .flatMap(Tunnel.tunnelID(fromOutboundTag:))
+            } else {
+                activeMember = nil
+            }
+            hub.post(.debug, "probe: on-demand via \(validated.exitTag) ok (\(milliseconds) ms)")
+            return .success(milliseconds: milliseconds, activeMember: activeMember)
+        } catch {
+            let timedOut = (error as? URLError)?.code == .timedOut
+            let (kind, detail) = ProbeValidation.classifyFailure(
+                statusCode: nil, body: nil, timedOut: timedOut, fallbackMessage: describe(error))
+            hub.post(.debug, "probe: on-demand via \(validated.exitTag) \(kind.rawValue)")
+            return .failure(kind, message: detail)
+        }
     }
 
     private func probeRound(
@@ -139,11 +202,13 @@ actor LatencyProber {
     }
 
     /// `now` of a group outbound; nil when the Clash API did not answer.
-    private func currentMember(of tag: String, at endpoint: ClashAPIEndpoint) async -> String? {
+    private func currentMember(
+        of tag: String, at endpoint: ClashAPIEndpoint, using client: URLSession? = nil
+    ) async -> String? {
         var request = URLRequest(url: endpoint.proxyURL(outboundTag: tag))
         request.setValue("Bearer \(endpoint.secret)", forHTTPHeaderField: "Authorization")
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await (client ?? session).data(for: request)
             guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
             guard http.statusCode == 200 else { throw Failure.httpStatus(http.statusCode) }
             return try ClashProxy.decode(data).now

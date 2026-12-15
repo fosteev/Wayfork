@@ -359,12 +359,16 @@ runs and the Clash API is up:
   existing tunnel histories (dropping tunnels that left the plan), immediately probes only
   tunnels without a sample yet, re-applies *first live* selectors, and resumes the regular
   interval; only Turn Off (`reset`) clears every history.
-- **On-demand Probe** (07-rule-testing.md; lands together with the L2 tester, not with
-  M9): `probe(host:, via:)` is a new XPC call —
-  `GET /proxies/<tag>/delay?url=https://<host>/&timeout=10000` once, result or error
-  returned in the reply, nothing stored. The tag is the exit the resolver named (`t-<id>`,
-  `g-<id>`, or `direct` — sing-box lists `direct` under `/proxies` too). The daemon
-  refuses hosts that are not valid hostnames and rate-limits the call to one in flight.
+- **On-demand Probe** (07-rule-testing.md, implemented on macOS XPC and Windows named-pipe
+  IPC): `probe(ProbeRequest(host, exitTag)) → ProbeResult` runs one
+  `GET /proxies/<tag>/delay?url=https://<host>/&timeout=10000` on a dedicated loopback
+  client (`onDemandTimeout = 10 s`), returning `milliseconds` (plus `activeMember` from
+  `GET /proxies/g-<id>` for groups) or `ProbeErrorKind` (`invalidHost`, `invalidExit`,
+  `notRunning`, `busy`, `timeout`, `failed`) in the reply, with nothing stored. The tag is
+  the resolved exit (`t-<id>`, `g-<id>`, or `direct` — sing-box lists `direct` under
+  `/proxies` too). The daemon refuses hosts that are not concrete hostnames, rejects
+  inactive/unknown exit tags, rate-limits the call to one in flight, and logs only at
+  `debug` without the host.
 - **Privacy**: the probe target is a fixed constant; the on-demand probe sends the host
   the user typed into the tester and nothing else.
 

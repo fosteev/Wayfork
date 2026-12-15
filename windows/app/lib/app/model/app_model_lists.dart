@@ -97,6 +97,7 @@ extension AppModelLists on AppModel {
     final pending = update(
       (store) => store.updateList(id, (l) => l.copyWith(target: target)),
     );
+    _clearAllProbes();
     final revision = _listRouteRevision;
     listPreferences.switched[id] = _now();
     listPreferences.save();
@@ -187,26 +188,33 @@ extension AppModelLists on AppModel {
     Set<String> ids,
     String listID, {
     String? before,
-  }) => update((store) {
-    if (ids.contains(before) || store.list(listID) == null) return store;
-    final moved = [
-      for (final list in store.lists)
-        ...store.rulesIn(list.id).where((r) => ids.contains(r.id)),
-    ];
-    final remaining = store.rules.where((r) => !ids.contains(r.id)).toList();
-    var index = before == null
-        ? -1
-        : remaining.indexWhere((r) => r.id == before && r.listID == listID);
-    if (index < 0) {
-      final last = remaining.lastIndexWhere((r) => r.listID == listID);
-      index = last < 0 ? remaining.length : last + 1;
+  }) async {
+    await update((store) {
+      if (ids.contains(before) || store.list(listID) == null) return store;
+      final moved = [
+        for (final list in store.lists)
+          ...store.rulesIn(list.id).where((r) => ids.contains(r.id)),
+      ];
+      final remaining = store.rules.where((r) => !ids.contains(r.id)).toList();
+      var index = before == null
+          ? -1
+          : remaining.indexWhere((r) => r.id == before && r.listID == listID);
+      if (index < 0) {
+        final last = remaining.lastIndexWhere((r) => r.listID == listID);
+        index = last < 0 ? remaining.length : last + 1;
+      }
+      remaining.insertAll(index, moved.map((r) => r.copyWith(listID: listID)));
+      return store.copyWith(rules: remaining);
+    });
+    for (final id in ids) {
+      clearProbe(AppModelProbe.ruleProbeKey(id));
     }
-    remaining.insertAll(index, moved.map((r) => r.copyWith(listID: listID)));
-    return store.copyWith(rules: remaining);
-  });
+  }
 
-  Future<void> pinRule(String id, RuleTarget? target) =>
-      update((store) => store.pinRule(id, target));
+  Future<void> pinRule(String id, RuleTarget? target) async {
+    await update((store) => store.pinRule(id, target));
+    clearProbe(AppModelProbe.ruleProbeKey(id));
+  }
 
   String removedRulesMessage(Set<RuleTarget> exits) {
     var remaining = _store;

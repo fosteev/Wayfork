@@ -3,10 +3,14 @@ package service
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"wayfork/service/internal/core"
@@ -17,9 +21,11 @@ import (
 // every round, points each *first live* group at the first member whose probe passed (F16).
 // The results ride in the traffic snapshot; the sampler starts and pauses the prober.
 type LatencyProber struct {
-	hub    *Hub
-	clock  Clock
-	client *http.Client
+	hub              *Hub
+	clock            Clock
+	client           *http.Client
+	onDemandClient   *http.Client
+	onDemandInFlight atomic.Bool
 
 	mu         sync.Mutex
 	tracker    *core.LatencyTracker
@@ -37,10 +43,11 @@ func NewLatencyProber(hub *Hub, clock Clock) *LatencyProber {
 	return &LatencyProber{
 		hub: hub, clock: clock,
 		// sing-box enforces the probe timeout itself; the request budget is a little wider.
-		client:  clashHTTPClient(time.Duration(core.ProbeTimeoutSeconds+2) * time.Second),
-		tracker: core.NewLatencyTracker(),
-		tunnels: func() []string { return nil },
-		groups:  func() map[string][]string { return nil },
+		client:         clashHTTPClient(time.Duration(core.ProbeTimeoutSeconds+2) * time.Second),
+		onDemandClient: clashHTTPClient(time.Duration(core.OnDemandProbeTimeoutSeconds+2) * time.Second),
+		tracker:        core.NewLatencyTracker(),
+		tunnels:        func() []string { return nil },
+		groups:         func() map[string][]string { return nil },
 	}
 }
 
@@ -101,6 +108,61 @@ func (p *LatencyProber) Retry(tunnel string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.tracker.ResetStreak(tunnel)
+}
+
+// ProbeHost runs one on-demand HTTPS delay probe through validated.ExitTag (F14 / L2).
+// Rate-limited to one in flight; logs only at debug and never includes the hostname.
+func (p *LatencyProber) ProbeHost(ctx context.Context, validated core.ValidatedProbe, endpoint core.ClashAPIEndpoint) core.ProbeResult {
+	if !p.onDemandInFlight.CompareAndSwap(false, true) {
+		return core.ProbeFailure(core.ProbeErrorBusy, "another probe is already in flight")
+	}
+	defer p.onDemandInFlight.Store(false)
+
+	delayURL := endpoint.DelayURL(validated.ExitTag, validated.ProbeURL(), time.Duration(core.OnDemandProbeTimeoutSeconds)*time.Second)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, delayURL, nil)
+	if err != nil {
+		return core.ProbeFailure(core.ProbeErrorFailed, err.Error())
+	}
+	request.Header.Set("Authorization", "Bearer "+endpoint.Secret)
+	response, err := p.onDemandClient.Do(request)
+	if err != nil {
+		timedOut := errors.Is(err, context.DeadlineExceeded)
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			timedOut = true
+		}
+		kind, detail := core.ClassifyProbeFailure(0, nil, timedOut, err.Error())
+		p.hub.Log(core.LogLevelDebug, fmt.Sprintf("probe: on-demand via %s %s", validated.ExitTag, kind))
+		return core.ProbeFailure(kind, detail)
+	}
+	defer response.Body.Close()
+	body, readErr := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	if readErr != nil {
+		p.hub.Log(core.LogLevelDebug, fmt.Sprintf("probe: on-demand via %s failed (read error)", validated.ExitTag))
+		return core.ProbeFailure(core.ProbeErrorFailed, readErr.Error())
+	}
+	if response.StatusCode != http.StatusOK {
+		kind, detail := core.ClassifyProbeFailure(response.StatusCode, body, false, "")
+		p.hub.Log(core.LogLevelDebug, fmt.Sprintf("probe: on-demand via %s %s (http %d)", validated.ExitTag, kind, response.StatusCode))
+		return core.ProbeFailure(kind, detail)
+	}
+	delay, err := core.DecodeClashDelay(body)
+	if err != nil {
+		p.hub.Log(core.LogLevelDebug, fmt.Sprintf("probe: on-demand via %s failed (undecodable)", validated.ExitTag))
+		return core.ProbeFailure(core.ProbeErrorFailed, "undecodable response")
+	}
+	activeMember := ""
+	if validated.IsGroup {
+		if proxyBody, err := clashRequest(ctx, p.onDemandClient, http.MethodGet, endpoint.ProxyURL(validated.ExitTag), endpoint); err == nil {
+			if proxy, err := core.DecodeClashProxy(proxyBody); err == nil {
+				if id, ok := core.TunnelIDFromOutboundTag(proxy.Now); ok {
+					activeMember = id
+				}
+			}
+		}
+	}
+	p.hub.Log(core.LogLevelDebug, fmt.Sprintf("probe: on-demand via %s ok (%d ms)", validated.ExitTag, delay))
+	return core.ProbeSuccess(delay, activeMember)
 }
 
 func (p *LatencyProber) rounds(ctx context.Context, endpoint core.ClashAPIEndpoint, generation int) {

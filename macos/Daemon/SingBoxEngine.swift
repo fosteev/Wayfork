@@ -64,6 +64,9 @@ actor SingBoxEngine {
 
     var isRunning: Bool { process != nil }
 
+    /// Active Clash API loopback endpoint while sing-box is running; nil when stopped.
+    var activeEndpoint: ClashAPIEndpoint? { process != nil ? endpoint : nil }
+
     // MARK: - Files
 
     func writeRuleSets(_ files: [String: String]) throws(DaemonError) {

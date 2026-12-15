@@ -165,6 +165,16 @@ func (e *SingBoxEngine) DeleteRuleSets(names []string) {
 	}
 }
 
+// ActiveEndpoint returns the live Clash API endpoint while sing-box is running.
+func (e *SingBoxEngine) ActiveEndpoint() (core.ClashAPIEndpoint, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.endpoint == nil || e.process == nil {
+		return core.ClashAPIEndpoint{}, false
+	}
+	return *e.endpoint, true
+}
+
 // CutConnections: once sing-box has reloaded rewritten rule-sets, close the connections
 // the change covers (all of them when it is unknown) so they reconnect under the new
 // rules (docs/design/05-daemon.md, "Connection cut on rule change").

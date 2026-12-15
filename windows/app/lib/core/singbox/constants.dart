@@ -37,6 +37,7 @@ abstract final class SingBoxConstants {
   static const probeURL = 'https://cp.cloudflare.com/generate_204';
   static const probeIntervalSeconds = 10;
   static const probeTimeoutSeconds = 5;
+  static const onDemandProbeTimeoutSeconds = 10;
   static const probeHistoryLength = 12;
   static const probeFailureThreshold = 3;
 

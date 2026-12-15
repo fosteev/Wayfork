@@ -202,6 +202,30 @@ actor Supervisor {
         }
     }
 
+    /// On-demand HTTPS delay probe for a single host through `request.exitTag` (F14 / L2).
+    func probe(_ request: ProbeRequest) async -> ProbeResult {
+        guard let endpoint = await engine.activeEndpoint, let plan else {
+            return .failure(.notRunning, message: "Wayfork is not running")
+        }
+        let connectedTunnels = Set(probeTargets())
+        let routedGroups = Set(plan.singBox.groupOutbounds.keys)
+        switch ProbeValidation.validate(
+            request, routedTunnels: connectedTunnels, routedGroups: routedGroups
+        ) {
+        case .success(let validated):
+            return await prober.probeHost(validated, at: endpoint)
+        case .failure(.invalidExit):
+            if let id = Tunnel.tunnelID(fromOutboundTag: request.exitTag),
+                plan.routedTunnelIDs.contains(id)
+            {
+                return .failure(.invalidExit, message: "tunnel is not connected")
+            }
+            return .failure(.invalidExit, message: "exit is not active")
+        case .failure(let error):
+            return .failure(error)
+        }
+    }
+
     /// Tunnels the prober measures: routed by the plan, and connected when OpenVPN (F14).
     /// XHTTP tunnels are probed whatever their xray state: the app shows their reachability
     /// only through the probe, so a crash-looping xray must turn into "Not reachable".

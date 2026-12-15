@@ -23,6 +23,7 @@ type fakeHandler struct {
 	tailsSeen   []int
 	connections core.ConnectionsSnapshot
 	explained   []core.ExplainQuery
+	probed      []core.ProbeRequest
 }
 
 func (h *fakeHandler) GetInfo(context.Context) core.DaemonInfo {
@@ -75,6 +76,13 @@ func (h *fakeHandler) Explain(_ context.Context, query core.ExplainQuery) core.E
 	h.explained = append(h.explained, query)
 	h.mu.Unlock()
 	return core.ExplainResult{Fallback: "direct", Note: core.ExplainNote}
+}
+
+func (h *fakeHandler) Probe(_ context.Context, request core.ProbeRequest) core.ProbeResult {
+	h.mu.Lock()
+	h.probed = append(h.probed, request)
+	h.mu.Unlock()
+	return core.ProbeSuccess(123, "")
 }
 
 func (h *fakeHandler) Subscribe(_ context.Context, sink Sink) core.ApplyResult {
@@ -162,6 +170,9 @@ func TestRequestsAndReplies(t *testing.T) {
 
 	if result, err := client.Explain(ctx, core.ExplainQuery{Host: "example.com"}); err != nil || result.Fallback != "direct" || result.Note != core.ExplainNote {
 		t.Errorf("explain = %+v, %v", result, err)
+	}
+	if result, err := client.Probe(ctx, core.ProbeRequest{Host: "example.com", ExitTag: "direct"}); err != nil || !result.OK || result.Milliseconds == nil || *result.Milliseconds != 123 {
+		t.Errorf("probe = %+v, %v", result, err)
 	}
 	handler.mu.Lock()
 	explained := append([]core.ExplainQuery(nil), handler.explained...)

@@ -106,6 +106,13 @@ final class FakeServiceConnection {
           runDirectoryListing: const [],
           routes: 'r',
         ).toJson();
+      case ServiceMethod.probe:
+        final request = ProbeRequest.fromJson(
+          message['params']! as Map<String, Object?>,
+        );
+        service.probed.add(request);
+        final reply = service.onProbe?.call(request) ?? service.probeResult;
+        result = reply.toJson();
       default:
         _write({'id': id, 'error': 'unknown method $method'});
         return;
@@ -157,15 +164,18 @@ final class FakeService {
   /// What `apply` / `stop` answer.
   ApplyResult applyResult = ApplyResult.success;
   ApplyResult stopResult = ApplyResult.success;
+  ProbeResult probeResult = const ProbeResult.success(milliseconds: 142);
 
   /// Hooks to react like the real service (push a status, flip [status]).
   void Function(RuntimePlan plan, FakeServiceConnection connection)? onApply;
   void Function(FakeServiceConnection connection)? onStop;
+  ProbeResult Function(ProbeRequest request)? onProbe;
 
   /// Tunnel ids `reconnect` accepts.
   final knownTunnelIDs = <String>{'a'};
   final calls = <String>[];
   final applied = <RuntimePlan>[];
+  final probed = <ProbeRequest>[];
   final connections = <FakeServiceConnection>[];
 
   FakeServiceConnection get current => connections.last;

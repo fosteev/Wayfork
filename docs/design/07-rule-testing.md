@@ -172,9 +172,17 @@ query while the global state is on, and it runs *Test* first if the field change
     disabled until it returns (the daemon allows one probe in flight).
 - The host is sent exactly once and only when the user clicks; it is not logged by the
   app, and the daemon logs the call at `debug` without the host.
-- Tests: none beyond the resolver's — the probe is a thin pass-through; the daemon's
-  `ProbeRequest` validation (hostname grammar, known tag) is covered in
-  `WayforkDaemonCoreTests`.
+- **Implementation note (Split Workspace, macOS & Windows):** Live probing ships as a
+  **Test** button on each testable site rule row (`exact`, `suffix`, and leading `*.`
+  wildcard rules — the latter probes the apex domain), a **Test all** / **Stop** button in
+  each rule list header that sequentially tests every enabled site in the list, and a
+  **Test** button in the `Search & Route Trace` verdict card for concrete domain queries,
+  calling `probe(ProbeRequest(host, exitTag))` on the daemon / Windows service. Results
+  render inline (`Reachable · <ms> ms via <exit>`, or `Failed · <reason>` with Retry and
+  dismiss). Client-side block-list pre-checking is omitted because `block-ads.srs` is
+  evaluated inside sing-box only.
+- Tests: `ProbeValidationTests` (`WayforkDaemonCoreTests`), `probe_test.go` /
+  `prober_test.go` / `ipc_test.go` (Go service), and `rules_page_test.dart` (Windows UI).
 
 ## Tests
 
