@@ -6,6 +6,30 @@ All notable changes to Wayfork are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.13.2] — 2026-12-15
+
+On-demand rule host probing on macOS and Windows, plus a searchable exit picker and
+submenu stability fix in macOS Rules settings.
+
+### Added
+
+- **On-demand `Test` and `Test all` host probing (macOS & Windows).** Probe individual
+  domain/IP rules, Route Trace results, or an entire rule list through its resolved exit
+  directly from Settings › Rules, with live progress and a `Stop` action during batch runs.
+- **Searchable exit picker in Settings › Rules (macOS).** Replaced native context-menu
+  dropdowns in Settings › Rules (list header, `Everything else`, `Switch route…`, pinned
+  rule chips, and New list sheet) with a searchable `.popover` picker supporting multi-token
+  search (name, protocol, active group member), keyboard navigation (`↑`/`↓`/`Enter`/`Esc`),
+  status glyphs, and live latency without closing on updates.
+
+### Fixed
+
+- **Open exit menus no longer collapse every second (macOS).** `AppModel` now caches
+  latency and group states and only notifies observers on actual value changes instead of
+  every 1-second traffic counter tick; native `Menu` exit lists (menu bar popover and rule
+  row context menu) also drop the nested `N more…` submenu in favor of a flat scrollable
+  list.
+
 ## [0.13.1] — 2026-12-14
 
 Keep tunnel latency steady across sing-box restarts when toggling a tunnel on both macOS
