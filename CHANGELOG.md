@@ -6,6 +6,17 @@ All notable changes to Wayfork are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.13.3] — 2026-12-15
+
+### Fixed
+
+- **WireGuard recovery on macOS and Windows** ([#5](https://github.com/fosteev/Wayfork/issues/5)).
+  When a peer's public IP changes, Wayfork keeps its hostname and sing-box 1.14.9
+  looks it up again on handshake retries. Other tunnels keep running. Use a hostname
+  in the WireGuard `Endpoint` field to enable recovery.
+- **Windows Rules layout.** At narrow window widths, `Test all` and the exit selector
+  move below the list title so the controls stay visible.
+
 ## [0.13.2] — 2026-12-15
 
 On-demand rule host probing on macOS and Windows, plus a searchable exit picker and
