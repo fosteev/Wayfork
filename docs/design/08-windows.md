@@ -821,11 +821,13 @@ WM3c — the tray, the window lifecycle and the Win32 backends the model was wai
   (dead while a transition is in flight), the summary as a disabled line, *Repair
   Installation* only while the service needs it, *Open Wayfork… / Route a domain…*,
   a *Reconnect* submenu (*All Tunnels* plus every enabled **OpenVPN** tunnel — VLESS has no
-  process to restart), *Logs*, *Settings*, *Quit Wayfork*. `TrayController` pushes icon,
-  tooltip (`Wayfork — <summary>`, trimmed to the 127 units `szTip` holds) and menu only
+  process to restart), *Logs*, *Settings*, *Quit Wayfork*. `TrayController` pushes icon
+  and tooltip (`Wayfork — <summary>`, trimmed to the 127 units `szTip` holds) only
   when they changed, serialised because the backend is asynchronous and the model can
   notify mid-push; a slow tick re-reads the taskbar theme, which the model cannot know
-  about. Left click toggles the window, right click pops the menu — on Windows
+  about. The menu is built on right click only and never while it is open:
+  `tray_manager` 0.5.3 leaks the submenus it replaces, and the labels carry live
+  latencies. Left click toggles the window, right click pops the menu — on Windows
   `tray_manager` reports both and pops nothing by itself. Quick add is a jump to the
   Dashboard's field (WM3d), not a second dialog: a Win32 menu cannot hold a text box.
 - **Window lifecycle.** `WindowController` over a `WindowBackend`: `setPreventClose(true)`
