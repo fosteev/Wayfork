@@ -8,9 +8,9 @@ All notable changes to Wayfork are recorded here. The format follows
 
 ### Fixed
 
-- **Windows tray menu leak.** Wayfork rebuilt the tray menu whenever a latency in it
-  changed, and each rebuild left the old submenus in memory until Windows ran out of
-  desktop heap. The menu is now built only when you open it.
+- **Windows tray menu** ([#9](https://github.com/fosteev/Wayfork/pull/9)). Latency
+  updates no longer rebuild the menu in the background. Opening a changed menu
+  releases the previous menu and all its submenus, preventing a desktop heap leak.
 
 ## [0.13.3] — 2026-12-15
 

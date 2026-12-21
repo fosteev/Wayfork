@@ -821,15 +821,18 @@ WM3c — the tray, the window lifecycle and the Win32 backends the model was wai
   (dead while a transition is in flight), the summary as a disabled line, *Repair
   Installation* only while the service needs it, *Open Wayfork… / Route a domain…*,
   a *Reconnect* submenu (*All Tunnels* plus every enabled **OpenVPN** tunnel — VLESS has no
-  process to restart), *Logs*, *Settings*, *Quit Wayfork*. `TrayController` pushes icon
-  and tooltip (`Wayfork — <summary>`, trimmed to the 127 units `szTip` holds) only
-  when they changed, serialised because the backend is asynchronous and the model can
-  notify mid-push; a slow tick re-reads the taskbar theme, which the model cannot know
-  about. The menu is built on right click only and never while it is open:
-  `tray_manager` 0.5.3 leaks the submenus it replaces, and the labels carry live
-  latencies. Left click toggles the window, right click pops the menu — on Windows
-  `tray_manager` reports both and pops nothing by itself. Quick add is a jump to the
-  Dashboard's field (WM3d), not a second dialog: a Win32 menu cannot hold a text box.
+  process to restart), *Logs*, *Settings*, *Quit Wayfork*. `TrayController` serialises
+  changes to the icon and tooltip (`Wayfork — <summary>`, trimmed to 127 UTF-16 units).
+  A slow tick re-reads the taskbar theme. Left click toggles the window. Right click
+  builds a snapshot with current latencies and reuses the native menu if unchanged.
+  The snapshot stays fixed until the popup closes so command IDs remain valid. Quick
+  add jumps to the Dashboard's field (WM3d).
+- **Native menu ownership.** `windows/app/windows/tray_manager.cmake` patches a build
+  copy of `tray_manager` 0.5.3. Each popup owns its children after a successful append.
+  Replacing the root or disposing the tray destroys the entire tree. A failed build
+  releases partial menus and the next click retries. Windows CI runs
+  `tool/tray_menu_stress.dart` against the plugin and checks the process USER count
+  across 100 replacements and disposal without starting the VPN.
 - **Window lifecycle.** `WindowController` over a `WindowBackend`: `setPreventClose(true)`
   turns the caption's ✕ into hide-to-tray, the tray click hides a window that is in front
   and *raises* one that is merely visible, and only Quit calls `destroy()`. Quit unwinds in

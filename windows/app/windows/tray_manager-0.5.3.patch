@@ -1,0 +1,123 @@
+diff --git a/tray_manager_plugin.cpp b/tray_manager_plugin.cpp
+index 59e98d6..9db9702 100644
+--- a/tray_manager_plugin.cpp
++++ b/tray_manager_plugin.cpp
+@@ -17,4 +17,5 @@
+ #include <memory>
+ #include <sstream>
++#include <type_traits>
+
+ #define WM_MYMESSAGE (WM_USER + 1)
+@@ -35,4 +36,10 @@ std::unique_ptr<
+     channel = nullptr;
+
++// A popup owns its descendants once AppendMenuW succeeds.
++struct MenuDeleter {
++  void operator()(HMENU menu) const { ::DestroyMenu(menu); }
++};
++using PopupMenu = std::unique_ptr<std::remove_pointer_t<HMENU>, MenuDeleter>;
++
+ class TrayManagerPlugin : public flutter::Plugin {
+  public:
+@@ -47,8 +54,7 @@ class TrayManagerPlugin : public flutter::Plugin {
+
+   flutter::PluginRegistrarWindows* registrar;
+-  NOTIFYICONDATA nid;
++  NOTIFYICONDATA nid{};
+   NOTIFYICONIDENTIFIER niif;
+-  // do create pop-up menu only once.
+-  HMENU hMenu = CreatePopupMenu();
++  PopupMenu hMenu;
+   bool tray_icon_setted = false;
+   UINT windows_taskbar_created_message_id = 0;
+@@ -57,5 +63,5 @@ class TrayManagerPlugin : public flutter::Plugin {
+   int window_proc_id = -1;
+
+-  void TrayManagerPlugin::_CreateMenu(HMENU menu, flutter::EncodableMap args);
++  PopupMenu _CreateMenu(const flutter::EncodableMap& args);
+   void TrayManagerPlugin::_ApplyIcon();
+
+@@ -129,14 +135,10 @@ TrayManagerPlugin::~TrayManagerPlugin() {
+ }
+
+-void TrayManagerPlugin::_CreateMenu(HMENU menu, flutter::EncodableMap args) {
+-  flutter::EncodableList items = std::get<flutter::EncodableList>(
++PopupMenu TrayManagerPlugin::_CreateMenu(const flutter::EncodableMap& args) {
++  PopupMenu menu(::CreatePopupMenu());
++  if (!menu) return nullptr;
++  const auto& items = std::get<flutter::EncodableList>(
+       args.at(flutter::EncodableValue("items")));
+
+-  int count = GetMenuItemCount(menu);
+-  for (int i = 0; i < count; i++) {
+-    // always remove at 0 because they shift every time
+-    RemoveMenu(menu, 0, MF_BYPOSITION);
+-  }
+-
+   for (flutter::EncodableValue item_value : items) {
+     flutter::EncodableMap item_map =
+@@ -159,6 +161,7 @@ void TrayManagerPlugin::_CreateMenu(HMENU menu, flutter::EncodableMap args) {
+
+     if (type.compare("separator") == 0) {
+-      AppendMenuW(menu, MF_SEPARATOR, item_id, NULL);
++      if (!AppendMenuW(menu.get(), MF_SEPARATOR, item_id, nullptr)) return nullptr;
+     } else {
++      PopupMenu sub_menu;
+       if (type.compare("checkbox") == 0) {
+         if (checked == nullptr) {
+@@ -169,12 +172,15 @@ void TrayManagerPlugin::_CreateMenu(HMENU menu, flutter::EncodableMap args) {
+       } else if (type.compare("submenu") == 0) {
+         uFlags |= MF_POPUP;
+-        HMENU sub_menu = ::CreatePopupMenu();
+-        _CreateMenu(sub_menu, std::get<flutter::EncodableMap>(item_map.at(
+-                                  flutter::EncodableValue("submenu"))));
+-        item_id = reinterpret_cast<UINT_PTR>(sub_menu);
++        sub_menu = _CreateMenu(std::get<flutter::EncodableMap>(
++            item_map.at(flutter::EncodableValue("submenu"))));
++        if (!sub_menu) return nullptr;
++        item_id = reinterpret_cast<UINT_PTR>(sub_menu.get());
+       }
+-      AppendMenuW(menu, uFlags, item_id, g_converter.from_bytes(label).c_str());
++      if (!AppendMenuW(menu.get(), uFlags, item_id,
++                       g_converter.from_bytes(label).c_str())) return nullptr;
++      sub_menu.release();
+     }
+   }
++  return menu;
+ }
+
+@@ -241,7 +247,11 @@ void TrayManagerPlugin::Destroy(
+     const flutter::MethodCall<flutter::EncodableValue>& method_call,
+     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+-  Shell_NotifyIcon(NIM_DELETE, &nid);
+-  DestroyIcon(nid.hIcon);
+-  tray_icon_setted = false;
++  hMenu.reset();
++  if (tray_icon_setted) {
++    Shell_NotifyIcon(NIM_DELETE, &nid);
++    DestroyIcon(nid.hIcon);
++    nid.hIcon = nullptr;
++    tray_icon_setted = false;
++  }
+
+   result->Success(flutter::EncodableValue(true));
+@@ -327,6 +337,10 @@ void TrayManagerPlugin::SetContextMenu(
+       std::get<flutter::EncodableMap>(*method_call.arguments());
+
+-  _CreateMenu(hMenu, std::get<flutter::EncodableMap>(
+-                         args.at(flutter::EncodableValue("menu"))));
++  hMenu = _CreateMenu(std::get<flutter::EncodableMap>(
++      args.at(flutter::EncodableValue("menu"))));
++  if (!hMenu) {
++    result->Error("tray_menu", "Could not create the tray menu");
++    return;
++  }
+
+   result->Success(flutter::EncodableValue(true));
+@@ -360,5 +374,5 @@ void TrayManagerPlugin::PopUpContextMenu(
+     SetForegroundWindow(hWnd);
+   }
+-  TrackPopupMenu(hMenu, TPM_BOTTOMALIGN | TPM_LEFTALIGN, static_cast<int>(x),
++  TrackPopupMenu(hMenu.get(), TPM_BOTTOMALIGN | TPM_LEFTALIGN, static_cast<int>(x),
+                  static_cast<int>(y), 0, hWnd, NULL);
+   result->Success(flutter::EncodableValue(true));

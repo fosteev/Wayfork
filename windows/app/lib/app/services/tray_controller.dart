@@ -63,9 +63,8 @@ final class TrayController {
     _timer = Timer.periodic(refreshInterval, (_) => unawaited(refresh()));
   }
 
-  /// Pushes icon and tooltip when they changed; the menu waits for
-  /// [_showMenu]. Serialised: the backend is asynchronous and the model can
-  /// notify while a push is in flight.
+  /// Pushes icon and tooltip changes serially. The model can notify while a
+  /// push is in flight. Only [_showMenu] updates the native menu.
   ///
   /// A shell that refuses the icon (`Shell_NotifyIcon` fails while Explorer is
   /// restarting, or there is no shell at all) is logged and forgotten: the app
@@ -118,15 +117,14 @@ final class TrayController {
     }
   }
 
-  /// Rebuilds the native menu. Only [_showMenu] may call this: tray_manager
-  /// 0.5.3 leaks every submenu HMENU it replaces, and the labels carry live
-  /// latencies, so pushing on each model change exhausts the desktop heap.
+  /// Labels carry live latencies. Compare snapshots only on right click.
   Future<void> _pushMenu() async {
     final menu = TrayMenu.build(model);
     final previous = _menu;
     if (previous != null && TrayMenu.entryEquality.equals(previous, menu)) {
       return;
     }
+    // A failed replacement invalidates the plugin's previous command IDs.
     _menu = null;
     await backend.setMenu(menu);
     _menu = menu;
@@ -140,8 +138,8 @@ final class TrayController {
   }
 
   Future<void> _showMenu() async {
-    // popUpMenu() completes when the menu closes; an open menu is never
-    // rebuilt, or the click would carry an id the plugin no longer knows.
+    // popUpMenu() completes when the menu closes. Replacing the menu while
+    // it is open would invalidate the command IDs of the visible items.
     if (_menuOpen) return;
     _menuOpen = true;
     try {

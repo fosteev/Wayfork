@@ -47,6 +47,15 @@ jobs:
         run: |
           $exe = 'build\windows\x64\runner\Release\wayfork.exe'
           if (-not (Test-Path $exe)) { throw "missing $exe" }
+      - name: Check native tray menu handles
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          flutter build windows --debug --target tool/tray_menu_stress.dart
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe = 'build\windows\x64\runner\Debug\wayfork.exe'
+          $probe = Start-Process $exe -ArgumentList '--minimized' -NoNewWindow -Wait -PassThru
+          if ($probe.ExitCode -ne 0) { throw "Tray menu check failed ($($probe.ExitCode))" }
 
   service:
     name: Go service

@@ -138,9 +138,32 @@ void main() {
       'Wayfork is On',
     );
 
-    // Nothing changed: the same native menu pops again.
-    await harness.openMenu();
+    for (var i = 0; i < 20; i++) {
+      await harness.openMenu();
+    }
     expect(harness.backend.menus, hasLength(1));
+  });
+
+  test('a failed replacement forces a retry even for the old menu', () async {
+    final app = Harness();
+    app.service.status = RuntimeStatus.stopped;
+    await app.start();
+    final harness = TrayHarness(app);
+    addTearDown(harness.dispose);
+    await harness.start();
+    await harness.openMenu();
+
+    await app.model.turnOn();
+    harness.backend.menuFailure = StateError('menu creation failed');
+    harness.backend.requestMenu();
+    await waitFor(() => app.appLog.any((line) => line.contains('tray menu:')));
+    expect(harness.backend.popUps, 1);
+
+    await app.model.turnOff();
+    harness.backend.menuFailure = null;
+    await harness.openMenu();
+    expect(harness.backend.menus, hasLength(2));
+    expect(harness.backend.menu, harness.backend.menus.first);
   });
 
   test('an open menu is not rebuilt', () async {

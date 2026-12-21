@@ -21,6 +21,7 @@ final class FakeTrayBackend implements TrayBackend {
 
   /// Thrown by [setIcon] when set (a shell that refuses the icon).
   Object? iconFailure;
+  Object? menuFailure;
 
   VoidCallback? _onActivate;
   VoidCallback? _onMenuRequested;
@@ -77,7 +78,11 @@ final class FakeTrayBackend implements TrayBackend {
   Future<void> setToolTip(String toolTip) async => toolTips.add(toolTip);
 
   @override
-  Future<void> setMenu(List<TrayMenuEntry> entries) async => menus.add(entries);
+  Future<void> setMenu(List<TrayMenuEntry> entries) async {
+    final failure = menuFailure;
+    if (failure != null) throw failure;
+    menus.add(entries);
+  }
 
   @override
   Future<void> popUpMenu() async {
