@@ -15,6 +15,7 @@ public enum StoreEdit: Codable, Sendable, Hashable {
     case setListTarget(id: UUID, from: RuleListTarget, to: RuleListTarget)
     case insertList(RuleList)
     case removeEmptyList(RuleList)
+    case setTunnelEnabled(id: UUID, from: Bool, to: Bool)
     case batch([StoreEdit])
 
     public var inverse: StoreEdit {
@@ -27,6 +28,8 @@ public enum StoreEdit: Codable, Sendable, Hashable {
             .setListTarget(id: id, from: to, to: from)
         case .insertList(let list): .removeEmptyList(list)
         case .removeEmptyList(let list): .insertList(list)
+        case .setTunnelEnabled(let id, let from, let to):
+            .setTunnelEnabled(id: id, from: to, to: from)
         case .batch(let edits): .batch(edits.reversed().map(\.inverse))
         }
     }
@@ -111,6 +114,15 @@ public enum StoreEdit: Codable, Sendable, Hashable {
                 return "log level was changed since"
             }
             store.settings.logLevel = to
+            return nil
+        case .setTunnelEnabled(let id, let from, let to):
+            guard let index = store.tunnels.firstIndex(where: { $0.id == id }) else {
+                return "tunnel is gone"
+            }
+            guard store.tunnels[index].isEnabled == from else {
+                return "tunnel enabled state was changed since"
+            }
+            store.tunnels[index].isEnabled = to
             return nil
         }
     }

@@ -50,3 +50,34 @@
 - One pending change at a time; the GUI's own edits are never blocked by it.
 - `logs` default `--tail 100`, text output; redaction on by default.
 - Exit code 3 = the app is not running.
+
+## Open follow-up — full control for AI assistants (2026-12-17)
+
+Track the follow-up in the [full-control roadmap](wayforkctl-full-control.md).
+
+**Proposed, outside the original F21 scope.** An assistant starting with only
+`wayforkctl help` should be able to diagnose a problem, take the authorized action
+and verify the result without reading source code or operating the GUI.
+
+- [ ] Inventory every user action on macOS and Windows. Cover tunnel management
+      (including enable, disable and reconnect), routing, rules, lists, groups,
+      settings, diagnostics and recovery. Expose each operation through the CLI
+      and the app's control interface. Identify platform gaps and explain any
+      step that requires a person, such as entering credentials.
+- [ ] Make capabilities discoverable from the installed version. Provide concise
+      task examples and machine-readable commands, arguments, prerequisites and
+      side effects. Return stable result and error codes, the next applicable
+      command with arguments, and how to verify or undo a change. Redact secrets.
+- [ ] Explain the route for a destination in one call. Show the matching rule,
+      intended tunnel, actual exit, reason for fallback and relevant tunnel state.
+      Distinguish enabling a disabled profile from retrying a running tunnel.
+      Report whether the requested state was reached after the operation.
+- [ ] Preserve automatic rollback for connectivity changes. Check the target
+      and the assistant's own connection before confirming any change.
+
+**Acceptance scenario.** The desktop is locked and an internal issue tracker
+times out because its configured office VPN is disabled. Given the hostname
+and permission to connect, a fresh assistant discovers the correct profile,
+enables it, waits for connection, verifies the route and retries the original
+request. Other tunnels and routing rules stay intact. If manual intervention
+is required, the response gives the precise reason and the next user action.

@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "description": "Mixed-version capability negotiation and refusal vectors for F25 wayforkctl.",
+  "cases": [
+    {
+      "id": "new_cli_old_app",
+      "description": "New F25 CLI talking to an old F21/F24 app without capabilities RPC.",
+      "cliVersion": "1.0.0-f25",
+      "cliPath": "/Applications/Wayfork.app/Contents/Resources/bin/wayforkctl",
+      "appVersion": "0.13.3",
+      "appBundlePath": "/Applications/Wayfork.app",
+      "capabilitiesMethodSupported": false,
+      "requestedOperation": "tunnels.enable",
+      "expected": {
+        "ok": false,
+        "exitCode": 1,
+        "code": "CAPABILITY_UNAVAILABLE",
+        "mutatedStore": false
+      }
+    },
+    {
+      "id": "old_cli_new_app_with_f25_pending",
+      "description": "Old F21/F24 CLI calls bare confirm while an ID-bound F25 change is pending.",
+      "cliVersion": "0.13.3",
+      "cliPath": "/usr/local/bin/wayforkctl",
+      "appVersion": "1.0.0-f25",
+      "appBundlePath": "/Applications/Wayfork.app",
+      "protocolVersion": 2,
+      "activePendingChangeId": "chg_v1_00000001",
+      "requestedLegacyMethod": "confirm",
+      "expected": {
+        "controlErrorCode": "pendingChange",
+        "exitCode": 1,
+        "mutatedStore": false
+      }
+    },
+    {
+      "id": "helper_version_mismatch",
+      "description": "New CLI and app detect older helper version and refuse connectivity writes.",
+      "cliVersion": "1.0.0-f25",
+      "cliPath": "/Applications/Wayfork.app/Contents/Resources/bin/wayforkctl",
+      "appVersion": "1.0.0-f25",
+      "appBundlePath": "/Applications/Wayfork.app",
+      "helperVersion": "0.12.0",
+      "helperState": "enabled",
+      "protocolVersion": 2,
+      "requestedOperation": "tunnels.enable",
+      "expected": {
+        "ok": false,
+        "exitCode": 1,
+        "code": "VERSION_MISMATCH",
+        "nextKind": "user_action",
+        "nextOperation": "recovery.reinstall-helper",
+        "mutatedStore": false
+      }
+    },
+    {
+      "id": "stale_path_binary",
+      "description": "Stale binary on PATH warns and points to the app-bundled binary.",
+      "cliVersion": "0.13.3",
+      "cliPath": "/usr/local/bin/wayforkctl",
+      "appVersion": "1.0.0-f25",
+      "appBundlePath": "/Applications/Wayfork.app",
+      "helperVersion": "1.0.0-f25",
+      "helperState": "enabled",
+      "protocolVersion": 2,
+      "expected": {
+        "ok": true,
+        "exitCode": 0,
+        "code": "OK",
+        "hasStaleCliWarning": true,
+        "bundledBinaryPath": "/Applications/Wayfork.app/Contents/Resources/bin/wayforkctl"
+      }
+    },
+    {
+      "id": "app_not_running",
+      "description": "Offline help works; live commands exit 3 without launching the app.",
+      "cliVersion": "1.0.0-f25",
+      "cliPath": "/Applications/Wayfork.app/Contents/Resources/bin/wayforkctl",
+      "appRunning": false,
+      "checks": [
+        {
+          "operation": "help",
+          "expected": { "ok": true, "exitCode": 0, "code": "OK" }
+        },
+        {
+          "operation": "status",
+          "expected": { "ok": false, "exitCode": 3, "code": "APP_NOT_RUNNING", "mutatedStore": false }
+        }
+      ]
+    },
+    {
+      "id": "unsupported_write_params",
+      "description": "CLI refuses when server lacks requested write parameter support, with zero writes.",
+      "cliVersion": "1.0.0-f25",
+      "cliPath": "/Applications/Wayfork.app/Contents/Resources/bin/wayforkctl",
+      "appVersion": "0.13.3",
+      "appBundlePath": "/Applications/Wayfork.app",
+      "protocolVersion": 1,
+      "supportedWriteFeatures": [],
+      "requestedOperation": "rules.add",
+      "requestedFlags": ["--list", "--network"],
+      "expected": {
+        "ok": false,
+        "exitCode": 1,
+        "code": "UNSUPPORTED_PARAMETER",
+        "mutatedStore": false
+      }
+    }
+  ]
+}

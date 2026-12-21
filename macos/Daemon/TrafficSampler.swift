@@ -31,6 +31,9 @@ actor TrafficSampler {
     private var failed = FailedConnections()
     private var poll: Task<Void, Never>?
     private var generation = 0
+    private var currentPlanHash: String?
+    private var planGeneration = 0
+    private var latestObservation: ConnectionObservationSnapshot?
     /// One WARNING per failure streak.
     private var failing = false
     /// Tunnels warned about one-way UDP flows; cleared when their count returns to zero,
@@ -74,6 +77,21 @@ actor TrafficSampler {
         failed.ingest(message, level: level)
     }
 
+    /// Updates the confirmed plan hash and generation used to tag `/connections` samples.
+    func setPlan(planHash: String?, generation: Int) {
+        currentPlanHash = planHash
+        planGeneration = generation
+        if planHash == nil {
+            latestObservation = nil
+        }
+    }
+
+    /// Returns a strictly filtered, short-lived flow observation matching `request`.
+    func observeConnections(_ request: ConnectionObserveRequest) -> ConnectionObserveReply {
+        ConnectionObservationFilter.filter(
+            snapshot: latestObservation, request: request, now: Date())
+    }
+
     /// sing-box is up on `endpoint`: (re)start polling; the per-connection map starts over.
     func start(_ endpoint: ClashAPIEndpoint) async {
         await pause()
@@ -97,6 +115,7 @@ actor TrafficSampler {
         poll = nil
         failing = false
         oneWayWarned = []
+        latestObservation = nil
         await prober.pause()
     }
 
@@ -107,6 +126,9 @@ actor TrafficSampler {
         recent.clear()
         blocked.reset()
         failed.clear()
+        currentPlanHash = nil
+        planGeneration = 0
+        latestObservation = nil
         await prober.reset()
     }
 
@@ -122,6 +144,12 @@ actor TrafficSampler {
             // Paused or restarted while the request was in flight: drop the sample.
             guard generation == self.generation, poll != nil else { return }
             let now = Date()
+            latestObservation = ConnectionObservationSnapshot(
+                connections: decoded.connections,
+                sampledAt: now,
+                planHash: currentPlanHash,
+                generation: planGeneration
+            )
             var snapshot = accumulator.ingest(decoded.connections, at: now)
             snapshot.latency = await prober.current()
             recent.ingest(decoded.connections, defaultExit: defaultExit, at: now)

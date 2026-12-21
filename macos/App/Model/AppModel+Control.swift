@@ -7,10 +7,6 @@ import WayforkCore
 // `control-pending.json`.
 
 extension AppModel {
-    enum ControlRevertReason {
-        case requested, deadline, leftover
-    }
-
     // MARK: - Lifecycle
 
     func startControlServer() {
@@ -36,26 +32,15 @@ extension AppModel {
         controlServer = nil
     }
 
-    /// A pending change left by a run that ended before its deadline was never confirmed:
-    /// undo it before anything is applied.
-    func revertLeftoverControlChange() async {
-        let url = ControlPaths.pending()
-        guard let data = try? Data(contentsOf: url) else { return }
-        guard let pending = try? Self.controlDecoder.decode(PendingControlChange.self, from: data)
-        else {
-            try? FileManager.default.removeItem(at: url)
-            logs.app(.warning, "control: unreadable \(url.lastPathComponent) removed")
-            return
-        }
-        controlPending = pending
-        _ = await revertControlChange(.leftover)
-    }
-
     // MARK: - Dispatch
 
     func handleControl(_ request: ControlRequest) async -> Result<Data, ControlError> {
         do {
             switch request.method {
+            case .capabilities:
+                return ControlWire.encodeResult(controlCapabilities(request.params))
+            case .doctor: return try await controlDoctor(request.params)
+            case .probe: return try await controlProbe(request.params)
             case .status: return ControlWire.encodeResult(controlStatus())
             case .failed: return ControlWire.encodeResult(controlFailed())
             case .listsList: return ControlWire.encodeResult(controlLists())
@@ -65,9 +50,30 @@ extension AppModel {
             case .rulesAdd: return try await controlAddRule(request.params)
             case .rulesRemove: return try await controlRemoveRule(request.params)
             case .logLevelSet: return try await controlSetLogLevel(request.params)
-            case .confirm: return try await controlConfirm()
-            case .revert: return try await controlRevert()
-            case .reconnect: return try controlReconnect(request.params)
+            case .confirm:
+                return .success(
+                    try await controlEngine.confirm(
+                        changeId: request.params.changeId,
+                        protocolVersion: request.params.protocolVersion))
+            case .revert:
+                return .success(
+                    try await controlEngine.revert(
+                        changeId: request.params.changeId,
+                        protocolVersion: request.params.protocolVersion))
+            case .reconnect:
+                return ControlWire.encodeResult(
+                    try await controlEngine.retryTunnel(request.params))
+            case .tunnelsEnable:
+                return ControlWire.encodeResult(
+                    try await controlEngine.tunnelsEnable(request.params))
+            case .tunnelsDisable:
+                return ControlWire.encodeResult(
+                    try await controlEngine.tunnelsDisable(request.params))
+            case .changesInspect:
+                return ControlWire.encodeResult(
+                    controlEngine.inspectChange(
+                        changeId: request.params.changeId,
+                        requestId: request.params.requestId))
             }
         } catch let error as ControlError {
             return .failure(error)
@@ -77,6 +83,18 @@ extension AppModel {
     }
 
     // MARK: - Reads
+
+    func controlCapabilities(_ params: ControlParams) -> ControlCapabilitiesReply {
+        ControlCapabilities.build(
+            cliVersion: params.cliVersion,
+            cliPath: params.cliPath,
+            appVersion: appVersion,
+            appBundlePath: bundlePath,
+            helperVersion: daemonInfo?.version,
+            helperState: "\(helperState)",
+            registeredMethods: Set(ControlMethod.allCases)
+        )
+    }
 
     struct ControlStatusReply: Encodable {
         struct TunnelRow: Encodable {
@@ -126,7 +144,7 @@ extension AppModel {
             logLevel: store.settings.logLevel,
             planHash: status?.planHash,
             lastApplyError: lastApplyError,
-            pending: controlPending.map { ControlPendingInfo($0) })
+            pending: controlEngine.pending.map { ControlPendingInfo($0) })
     }
 
     struct ControlFailedReply: Encodable {
@@ -354,6 +372,9 @@ extension AppModel {
         guard !persistenceDisabled else {
             throw ControlError(.internal, "store persistence is disabled")
         }
+        if let guardFailure = controlEngine.writeGuardError() {
+            throw ControlError(.pendingChange, guardFailure.message ?? guardFailure.code)
+        }
         var candidate = store
         if let skipped = edit.apply(to: &candidate) { throw ControlError(.invalid, skipped) }
         let info = rule.map {
@@ -363,7 +384,7 @@ extension AppModel {
             return ControlWire.encodeResult(
                 ControlChangeReply(change: description, dryRun: true, rule: info))
         }
-        if let pending = controlPending {
+        if let pending = controlEngine.pending {
             throw ControlError(
                 .pendingChange,
                 "\"\(pending.description)\" is waiting: run `wayforkctl confirm` or `wayforkctl revert` first"
@@ -375,13 +396,10 @@ extension AppModel {
                 edit: edit, description: description,
                 deadline: Date().addingTimeInterval(TimeInterval(seconds)))
             do {
-                let url = ControlPaths.pending()
-                try Self.controlEncoder.encode(pending).write(to: url, options: [.atomic])
-                chmod(url.path, 0o600)
+                try controlEngine.beginLegacyPending(pending)
             } catch {
                 throw ControlError(.internal, "cannot persist rollback: \(error)")
             }
-            setControlPending(pending)
             logs.app(
                 .info, "control: \(description) — undone in \(seconds) s unless confirmed")
         } else {
@@ -392,127 +410,170 @@ extension AppModel {
         return ControlWire.encodeResult(
             ControlChangeReply(
                 change: description, rule: info, applied: applyError == nil,
-                applyError: applyError, pending: controlPending.map { ControlPendingInfo($0) }))
+                applyError: applyError,
+                pending: controlEngine.pending.map { ControlPendingInfo($0) }))
     }
 
-    private func controlConfirm() async throws -> Result<Data, ControlError> {
-        guard let pending = controlPending else {
-            throw ControlError(.noPendingChange, "nothing to confirm")
+    private func controlDoctor(_ params: ControlParams) async throws -> Result<Data, ControlError> {
+        guard let target = params.target, !target.isEmpty else {
+            throw ControlError(.badRequest, "target is required")
         }
-        guard controlResolution.begin(.confirm, pending: pending) else {
-            throw ControlError(.pendingChange, "pending change is being resolved")
-        }
-        defer { controlResolution.end(pending) }
-        try await persistControlStore()
-        guard controlResolution.owns(pending, current: controlPending) else {
-            throw ControlError(.pendingChange, "pending change changed during confirmation")
-        }
-        try clearControlPendingFile()
-        setControlPending(nil)
-        logs.app(.info, "control: confirmed \"\(pending.description)\"")
-        return ControlWire.encodeResult(
-            ControlChangeReply(change: "confirmed: \(pending.description)"))
-    }
-
-    private func controlRevert() async throws -> Result<Data, ControlError> {
-        guard let pending = controlPending else {
-            throw ControlError(.noPendingChange, "nothing to revert")
-        }
-        guard !controlResolution.isBusy else {
-            throw ControlError(.pendingChange, "pending change is being resolved")
-        }
-        let skipped = await revertControlChange(.requested)
-        let applyError = await settleApply()
-        return ControlWire.encodeResult(
-            ControlChangeReply(
-                change: "reverted: \(pending.description)", applied: applyError == nil,
-                applyError: applyError, skipped: skipped))
-    }
-
-    private func controlReconnect(_ params: ControlParams) throws -> Result<Data, ControlError> {
-        guard let text = params.tunnel else {
-            throw ControlError(.badRequest, "tunnel is required")
-        }
-        guard case .tunnel(let id) = try resolveExit(text) else {
-            throw ControlError(.invalid, "\(text) is not a tunnel")
-        }
-        guard desiredOn else { throw ControlError(.invalid, "Wayfork is off") }
-        reconnect(id)
-        return ControlWire.encodeResult(
-            ControlChangeReply(change: "reconnect \(store.tunnel(id: id)?.name ?? text)"))
-    }
-
-    // MARK: - Pending change
-
-    func setControlPending(_ pending: PendingControlChange?, retryDelay: TimeInterval = 0) {
-        controlPending = pending
-        controlDeadlineTask?.cancel()
-        controlDeadlineTask = nil
-        let url = ControlPaths.pending()
-        guard let pending else {
-            try? FileManager.default.removeItem(at: url)
-            return
-        }
-        controlDeadlineTask = Task { [weak self] in
-            try? await Task.sleep(
-                for: .seconds(max(retryDelay, pending.deadline.timeIntervalSinceNow)))
-            while self?.controlResolution.isBusy == true {
-                try? await Task.sleep(for: .milliseconds(100))
-                guard !Task.isCancelled else { return }
+        guard
+            let query = RuleTrace.parseDiagnosticQuery(
+                target: target, process: params.process, network: params.network)
+        else {
+            if let proc = params.process, RuleTrace.parseDiagnosticQuery(target: target) != nil {
+                throw ControlError(.badRequest, "invalid process path: \(proc)")
             }
-            guard !Task.isCancelled else { return }
-            _ = await self?.revertControlChange(.deadline)
+            throw ControlError(.badRequest, "invalid target: \(target)")
         }
-    }
 
-    /// Applies the pending change's inverse. Returns why (part of) it was skipped.
-    @discardableResult
-    func revertControlChange(_ reason: ControlRevertReason) async -> String? {
-        guard let pending = controlPending else { return nil }
-        guard controlResolution.begin(.revert, pending: pending) else {
-            return "pending change is being resolved"
+        let configuredPlanHash: String?
+        if desiredOn {
+            if let lastPlan, lastPlanStore == store {
+                configuredPlanHash = lastPlan.planHash
+            } else {
+                configuredPlanHash = buildPlanForDiagnostics()?.planHash ?? "pending"
+            }
+        } else {
+            configuredPlanHash = nil
         }
-        defer { controlResolution.end(pending) }
-        var skipped: String?
-        update { skipped = pending.edit.inverse.apply(to: &$0) }
+
+        var observation: ConnectionObserveReply?
+        if desiredOn, status?.engine.isRunning == true, client.isConnected {
+            let since = params.afterChange.flatMap { controlEngine.appliedAt(forChangeId: $0) }
+            let obsRequest = ConnectionObserveRequest(
+                target: query.normalizedTarget,
+                processPath: query.process,
+                network: query.network,
+                since: since,
+                expectedPlanHash: configuredPlanHash,
+                changeId: params.afterChange
+            )
+            observation = try? await client.observeConnections(obsRequest)
+        }
+
+        let supportedOps = Set(controlCapabilities(ControlParams()).supportedOps)
         do {
-            // Keep the journal until the inverse is durable. A crash in this interval
-            // retries the guarded inverse; it cannot leave the forward change permanent.
-            try await persistControlStore()
-            guard controlResolution.owns(pending, current: controlPending) else {
-                throw ControlError(.pendingChange, "pending change changed during rollback")
+            let reply = try ControlDoctor.evaluate(
+                ControlDoctorInput(
+                    target: target,
+                    process: params.process,
+                    network: params.network,
+                    afterChange: params.afterChange,
+                    offline: false,
+                    store: store,
+                    missingSecrets: missingSecrets,
+                    desiredOn: desiredOn,
+                    configuredPlanHash: configuredPlanHash,
+                    status: status,
+                    blockListAvailable: blockList.isAvailable,
+                    groupStates: cachedGroupStates,
+                    supportedOps: supportedOps,
+                    observation: observation,
+                    bundlePath: bundlePath
+                ))
+            controlEngine.recordDoctorSnapshot(reply: reply, query: query)
+            if reply.code == "EXPECTED_ROUTE_OBSERVED", let afterChange = params.afterChange {
+                controlEngine.markTargetVerified(changeId: afterChange)
             }
-            try clearControlPendingFile()
-        } catch {
-            let message = "cannot finish rollback: \(error); pending journal retained"
-            logs.app(.error, message)
-            if controlPending == pending { setControlPending(pending, retryDelay: 5) }
-            return message
+            return ControlWire.encodeResult(reply)
+        } catch ControlDoctorError.invalidProcess(let proc) {
+            throw ControlError(.badRequest, "invalid process path: \(proc)")
+        } catch ControlDoctorError.invalidTarget(let bad) {
+            throw ControlError(.badRequest, "invalid target: \(bad)")
         }
-        setControlPending(nil)
-        let why =
-            switch reason {
-            case .requested: "revert requested"
-            case .deadline: "not confirmed in time"
-            case .leftover: "the app quit before it was confirmed"
-            }
-        logs.app(
-            .warning,
-            "control: reverted \"\(pending.description)\" (\(why))"
-                + (skipped.map { "; skipped: \($0)" } ?? ""))
-        if reason != .requested {
-            notifier.post(
-                id: "control-revert", title: "Wayfork undid a change",
-                body: "\(pending.description) was made from the command line and not confirmed.")
-        }
-        return skipped
     }
 
-    private func clearControlPendingFile() throws {
-        let url = ControlPaths.pending()
-        if FileManager.default.fileExists(atPath: url.path) {
-            try FileManager.default.removeItem(at: url)
+    private struct ControlProbeReply: Encodable {
+        var schemaVersion: Int
+        var ok: Bool
+        var code: String
+        var host: String
+        var forcedExit: String
+        var exitTag: String
+        var exitId: UUID?
+        var memberTunnelId: UUID?
+        var memberTunnelName: String?
+        var reachable: Bool
+        var milliseconds: Int?
+        var error: String?
+        var message: String?
+        var blockListEnabled: Bool
+        var neverBlockMatched: Bool
+        var policyUncertain: Bool
+        var caveat: String?
+        var evidenceKind: String
+        var provesOriginalRoute: Bool
+    }
+
+    private func controlProbe(_ params: ControlParams) async throws -> Result<Data, ControlError> {
+        guard let rawHost = params.host, !rawHost.isEmpty else {
+            throw ControlError(.badRequest, "host is required")
         }
+        guard let via = params.via, !via.isEmpty else {
+            throw ControlError(.badRequest, "via is required")
+        }
+        guard !rawHost.contains("://"), !rawHost.contains("/"), !rawHost.contains(":"),
+            !rawHost.contains("*"), !rawHost.contains("?"), !rawHost.contains("#"),
+            !rawHost.contains("@"), !rawHost.contains(where: \.isWhitespace),
+            RulePattern.ipPrefix(fromInput: rawHost) == nil,
+            let host = try? RulePattern.normalize(rawHost, match: .exact),
+            host.contains(".")
+        else {
+            throw ControlError(.invalid, "host must be a concrete domain name")
+        }
+        let target = try resolveExit(via)
+        guard desiredOn else { throw ControlError(.invalid, "Wayfork is off") }
+        if let inactive = probeExitInactiveReason(for: target) {
+            throw ControlError(.invalid, inactive)
+        }
+        guard !isProbing else {
+            throw ControlError(.invalid, "another probe is already in flight")
+        }
+
+        let probeKey = "control:\(host)|\(target.outboundTag)"
+        activeProbeKey = probeKey
+        defer { if activeProbeKey == probeKey { activeProbeKey = nil } }
+
+        let blockEnabled = store.settings.blockList.isEnabled && blockList.isAvailable
+        let neverBlock = store.settings.blockList.exceptions.contains {
+            host == $0 || host.hasSuffix("." + $0)
+        }
+        let policyUncertain = blockEnabled && !neverBlock
+        let caveat =
+            policyUncertain
+            ? "Ads & trackers blocking is enabled and \(host) is not in Never block; sing-box evaluates block-ads.srs inside the engine."
+            : nil
+
+        let result = try await client.probe(ProbeRequest(host: host, exitTag: target.outboundTag))
+        let memberId = result.activeMember.flatMap(UUID.init(uuidString:))
+        let memberName = memberId.flatMap { store.tunnel(id: $0)?.name }
+        let forcedExit = target.isDirect ? "Direct" : targetName(target)
+        let code =
+            result.ok ? "OK" : (result.error == .timeout ? "PROBE_TIMEOUT" : "PROBE_FAILED")
+        return ControlWire.encodeResult(
+            ControlProbeReply(
+                schemaVersion: ControlCatalog.currentSchemaVersion,
+                ok: result.ok,
+                code: code,
+                host: host,
+                forcedExit: forcedExit,
+                exitTag: target.outboundTag,
+                exitId: target.exitID,
+                memberTunnelId: memberId,
+                memberTunnelName: memberName,
+                reachable: result.ok,
+                milliseconds: result.milliseconds,
+                error: result.error?.rawValue,
+                message: result.message,
+                blockListEnabled: blockEnabled,
+                neverBlockMatched: neverBlock,
+                policyUncertain: policyUncertain,
+                caveat: caveat,
+                evidenceKind: "forced_probe",
+                provesOriginalRoute: false
+            ))
     }
 
     // MARK: - Helpers
@@ -603,16 +664,63 @@ extension AppModel {
         case .vmess: "vmess"
         }
     }
+}
 
-    private static let controlEncoder: JSONEncoder = {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        return encoder
-    }()
+@MainActor
+final class AppModelControlAdapter: ControlRuntimeAdapter {
+    private unowned let model: AppModel
 
-    private static let controlDecoder: JSONDecoder = {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return decoder
-    }()
+    init(_ model: AppModel) {
+        self.model = model
+    }
+
+    var store: Store { model.store }
+    var missingSecrets: Set<UUID> { model.missingSecrets }
+    var desiredOn: Bool { model.desiredOn }
+    var status: RuntimeStatus? { model.status }
+    var lastPlanHash: String? { model.lastPlan?.planHash }
+    var lastSingBoxConfigHash: String? { model.lastPlan?.singBox.configHash }
+    var blockListAvailable: Bool { model.blockList.isAvailable }
+    var groupStates: [String: GroupState] { model.cachedGroupStates }
+    var bundlePath: String { model.bundlePath }
+    var persistenceDisabled: Bool { model.persistenceDisabled }
+
+    @discardableResult
+    func mutateStore(_ body: (inout Store) -> String?) -> String? {
+        var skipped: String?
+        model.update { skipped = body(&$0) }
+        return skipped
+    }
+
+    func persistStore() async throws {
+        try await model.persistControlStore()
+    }
+
+    func applyAndAwait(
+        expectedPlanHash: String?, tunnelID: UUID?, waitSeconds: Int
+    ) async -> ControlApplyOutcome {
+        await model.applyControlAndAwait(
+            expectedPlanHash: expectedPlanHash, tunnelID: tunnelID, waitSeconds: waitSeconds)
+    }
+
+    func reconnectTunnel(_ id: UUID) async -> Result<Void, ControlError> {
+        let result = await model.reconnectAsync(id)
+        if result.ok { return .success(()) }
+        let msg = result.error.map { "\($0)" } ?? "reconnect failed"
+        return .failure(ControlError(.internal, msg))
+    }
+
+    func areSecretsAccessible(for tunnelID: UUID) -> Bool {
+        model.areSecretsAccessible(for: tunnelID)
+    }
+
+    func notifyRevert(description: String, reason: ControlRevertReason) {
+        model.notifier.post(
+            id: "control-revert", title: "Wayfork undid a change",
+            body: "\(description) was made from the command line and not confirmed.")
+    }
+
+    func logControl(_ level: LogLevel, _ message: String) {
+        model.logs.app(level, message)
+    }
 }

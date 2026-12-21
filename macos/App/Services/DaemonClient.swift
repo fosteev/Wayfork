@@ -102,6 +102,38 @@ final class DaemonClient {
         return try await call(ProbeResult.self) { proxy, reply in proxy.probe(data, reply) }
     }
 
+    func observeConnections(_ request: ConnectionObserveRequest) async throws
+        -> ConnectionObserveReply
+    {
+        guard let connection else { throw Failure.notConnected }
+        let requestData = try XPCCodec.encode(request)
+        let reply = ReplyOnce()
+        let data: Data = try await withCheckedThrowingContinuation { continuation in
+            reply.arm(continuation)
+            let proxy = connection.remoteObjectProxyWithErrorHandler { error in
+                reply.resume(.failure(Failure.transport(error.localizedDescription)))
+            }
+            guard let daemon = proxy as? any WayforkDaemonXPC else {
+                reply.resume(.failure(Failure.notConnected))
+                return
+            }
+            daemon.observeConnections(requestData) { data, errorMessage in
+                if let errorMessage {
+                    reply.resume(.failure(Failure.transport(errorMessage)))
+                } else if let data {
+                    reply.resume(.success(data))
+                } else {
+                    reply.resume(.failure(Failure.decoding("empty observeConnections reply")))
+                }
+            }
+        }
+        do {
+            return try XPCCodec.decode(ConnectionObserveReply.self, from: data)
+        } catch {
+            throw Failure.decoding("\(error)")
+        }
+    }
+
     // MARK: - Plumbing
 
     private func call<T: Decodable & Sendable>(

@@ -1,9 +1,11 @@
-# Rule testing — "Where does `<domain>` go?" (L2)
+# Rule testing — "Where does `<domain>` go?" (L2) & `doctor` (F25)
 
-Status: design only (2026-08-25); the **Probe** half (2026-09-15) is scheduled with F14 (M9),
-the rest is still not scheduled; nothing in the code yet. Covers the first
-bullet of L2 in [ROADMAP.md](../ROADMAP.md). The second bullet (live connection view) is
-sketched under "Out of scope".
+Status: L2 design (2026-08-25); **Probe** (2026-09-15, F14/M9) and F24 `RuleTrace`
+reconciliation implemented; **F25 `doctor` extensions approved 2026-12-20** (F25 Features
+approved 2026-12-18). Covers the first bullet of L2 in
+[ROADMAP.md](../ROADMAP.md) and diagnostic evaluation for
+[09-wayforkctl.md](09-wayforkctl.md). The GUI live connection view remains sketched under
+"Out of scope".
 
 ## Goal
 
@@ -77,27 +79,43 @@ public struct Resolution: Sendable, Hashable {
 }
 ```
 
-Evaluation order — the same as the emitted `route.rules`:
+Evaluation order — reconciled with F24
+([03-routing.md#ordered-route-projection](03-routing.md#ordered-route-projection)) and the
+emitted `route.rules`:
 
-1. **Reserved addresses** (`address` facet): loopback, link-local, multicast, the TUN
-   subnet and the fake-ip range → `notRouted`, reason `excludedFromTUN`. Same set that
-   `RulePattern.normalize` rejects for IP rules.
-2. **Private ranges** (`address` facet): `route_exclude_address` minus the active tunnel IP
-   rules carved out of it (`SingBoxConfigGenerator.routeExcludeAddresses(carving:)`). An
-   address still inside an exclusion never reaches sing-box → `direct`, reason
-   `excludedFromTUN(prefix)`. This is decided by the route table, which is why it comes
-   before every rule.
-3. **Built-in local names** (`host` facet) → `direct`, `builtInLocal`.
-4. **Direct group** — active exceptions (`RuleValidator.activeExceptions`), in list order:
-   domain rules against `host`, app rules against `app`, IP rules against `address`
-   (ignored with `ipRuleIgnoredForHost` when the query has a host).
-5. **Tunnel groups in store order** (`RuleValidator.activeRules`, `store.tunnels` order):
-   same matching per rule. Skipped rules are still listed in the trace with the issue that
-   removed them from the config (`duplicate`, `shadowed`, `tunnelDisabled`, disabled rule);
-   an inactive group (tunnel disabled or without its secret) is one `groupInactive` line.
-6. **Default tunnel** — `StatusText.effectiveDefaultTunnel(store, missingSecrets:)` →
-   `tunnel`, `defaultTunnel`; a set-but-ineffective default adds
-   `defaultTunnelIneffective`. Otherwise `direct`, `unmatched`.
+1. **Infra, reserved, and private exclusions**:
+   - `sniff`, `hijack-dns`, local-proxy inbound overrides, DDR reject, and OpenVPN/Xray
+     process and server protections precede user rules.
+   - **Reserved addresses** (`address` facet): loopback, link-local, multicast, the TUN
+     subnet and the fake-ip range → `notRouted`, reason `excludedFromTUN`. Same set that
+     `RulePattern.normalize` rejects for IP rules.
+   - **Private ranges** (`address` facet): `route_exclude_address` minus active tunnel IP
+     rules carved out of it. An address still inside an exclusion never reaches sing-box →
+     `direct`, reason `excludedFromTUN(prefix)`.
+   - **Built-in local names** (`host` facet) → `direct`, `builtInLocal`.
+2. **Explicitly Direct-bound active rows** (exception tier): active rows whose list target
+   is `Direct` (unless overridden by a non-Direct pin) or whose own pin is `Direct`, ordered
+   by user list index then row index. A tunnel pin inside a Direct list does **not** enter
+   this tier; a paused list removes all its rows including Direct pins.
+3. **Block list** (`block-ads.srs`, F18) with `neverBlock` exclusions.
+4. **Remaining active rows in user list order then row order**: every remaining active
+   tunnel, group, and follow-default row regardless of exit type or transport narrowing.
+   `network` filters in-place at that row's position (no F23 global narrowed-first pass).
+   A follow-default row stays in step 4 even when `defaultTunnelID` resolves to `Direct`;
+   rows whose resolved exit is omitted from the routed-exit set (disabled, missing,
+   missing secret, or group with no routed members) are inert and skipped so later active
+   rows can match.
+5. **Private IP fallback & default route (`route.final`)**: `ip_is_private → direct`, then
+   `route.final` resolved from `defaultTunnelID` (`RuleValidator.defaultTunnelIssue` checks
+   missing/disabled/missing-secret); otherwise `direct`, `unmatched`.
+
+For **DNS projection** ([03-routing.md#dns-projection](03-routing.md#dns-projection)): only
+domain rows (`exact`, `suffix`, `wildcard`) enter DNS rules. Explicit Direct domain rows go
+to `dns-direct` before blocking; after blocking, remaining active domain rows go in the same
+list/row order (`dns-direct` when resolved Direct; `query_type: [A, AAAA] → fakeip`
+paired with `dns.final` for non-A/AAAA when resolved to a tunnel or group). App rules,
+IP/CIDR rules, and `network` filters never enter DNS, so a system DNS query cannot guarantee
+the same winner when app and domain rows overlap.
 
 Matching reuses the production code paths: `RulePattern.matches(host:pattern:match:)` for
 domains, `IPv4Prefix.contains` for IP rules, prefix comparison on the normalized bundle
@@ -207,11 +225,156 @@ Cross-check against the generator: for every golden variant in
 rule-set files resolves a fixed list of hosts / addresses / app paths and must agree with
 `RuleResolver`. This is what keeps the tester honest when the generator changes.
 
+## F25 `doctor` and CLI diagnostics
+
+`wayforkctl doctor TARGET [--process PATH] [--network tcp|udp] [--after-change CHANGE_ID] [--offline] [--json]`
+(inventory `FC-013`, [09-wayforkctl.md](09-wayforkctl.md)) extends static `RuleTrace` into a
+bounded, read-only diagnostic pipeline executed by the running app (or offline against
+`store.json` + local read-only state when `--offline` is requested and supported). By
+default `doctor` performs **zero DNS lookups, HTTPS probes, or store writes**.
+
+### 1. Query facets, missing discriminators, and skipped rules
+
+- **Target classification:** accepts a normalized domain/URL host, IPv4/CIDR, or platform
+  application path (`.app` on macOS, `.exe` on Windows).
+- **Preceding app rules and transport narrowing:** mirrors `RuleTrace.hasRelevantAppRules`
+  and `hasTransportNarrowing`. If an active app rule precedes the broad host/IP match and
+  `--process` was omitted, `doctor` reports `code: "MISSING_DISCRIMINATOR"` (or attaches
+  `missingDiscriminators: ["process"]`) without guessing. If the winning or skipped rule is
+  narrowed to `tcp` or `udp` and `--network` was omitted, `doctor` evaluates both transports
+  and flags `missingDiscriminators: ["network"]` whenever TCP and UDP diverge.
+- **Ambiguous exit/list names:** duplicate display names are never guessed; `doctor`
+  returns the matching candidate IDs (`id`, `name`, `kind`).
+- **Configured vs effective trace:** the trace records both the winning active rule (including
+  Direct-tier exceptions and `block-ads.srs` policy blocks) and every skipped matching row
+  with an explicit skip reason:
+  `pausedList`, `disabledRule`, `tunnelDisabled`, `tunnelMissing`, `missingSecret`,
+  `groupNoRoutedMembers`, `duplicate`, `shadowed`, `ipRuleIgnoredForHost`,
+  `appRuleIgnoredWithoutProcess`, or `networkMismatch`. Thus, when a rule points at a
+  disabled tunnel `Office` and traffic falls through to `Direct` or a lower list, `doctor`
+  reports both `configured` (intended rule and `tunnelId`) and `effective` (`Direct`,
+  `reason: "configured_exit_skipped"`).
+
+### 2. Source store vs generated runtime plan comparison
+
+- Before trusting static rules as live routing, `doctor` compares the projection of the
+  current `Store` (with current `missingSecrets`) against the helper/service's applied
+  `RuntimeStatus.planHash` (generated through the same `RuntimePlan` builder):
+  - If `desiredOn == false`, `doctor` reports `code: "ROUTING_OFF"` (no active engine).
+  - If the helper/service is unavailable while `desiredOn == true`, `doctor` sets
+    `runtimeVerified: false`, `planSync: "unavailable"`.
+  - If `desiredOn == true` and the applied `planHash` differs from the expected plan hash,
+    `doctor` surfaces `planSync: "stale"` (with `configuredPlanHash` vs `appliedPlanHash`) so
+    a pending apply or failed reload is never misdiagnosed as a rule bug.
+  - When `--offline` is used (app not running), `doctor` evaluates `store.json` read-only
+    and sets `runtimeVerified: false`, `planSync: "offline"`.
+
+### 3. Single-enable counterfactual simulation
+
+When `doctor` finds that the intended matching rule was skipped solely because its configured
+tunnel (or every member of its configured group) is disabled (`TUNNEL_DISABLED` /
+`GROUP_DISABLED`), it runs a deterministic in-memory simulation without mutating `Store`:
+
+1. Clone the in-memory `Store`, toggle `isEnabled = true` on **only** that candidate tunnel
+   (or a single disabled group member — never enabling all disabled tunnels).
+2. Re-run `RuleValidator.resolvedRules` and `RuleTrace.evaluate` with current `missingSecrets`.
+3. Verify that the intended rule actually wins in the simulated projection (i.e., it is not
+   blocked by a Direct override, block list, paused list, or an earlier rule).
+4. Compute exact impact counts (`enabledRulesUsingExit`, `defaultImpact`, `groupImpact`,
+   and whether `ReconcilePlanner` / `Supervisor` may restart sing-box: `engineMayRestart`).
+5. **Only** if the intended rule wins and no higher-precedence blocker exists does `next`
+   offer `tunnels.enable <tunnel-id> --if-state <stateRef> --wait 20s --json`. Otherwise
+   `doctor` reports the true deciding rule/blocker (`DIRECT_OVERRIDE`, `PAUSED_LIST`,
+   `POLICY_BLOCK`, `RULE_SHADOWED`, or `SECRET_MISSING`) with zero enable suggestion.
+
+### 4. Short-lived filtered runtime observations vs forced probes
+
+`doctor` and `connections` strictly separate three evidence classes:
+
+| Evidence class | Source | What it proves | What it never proves |
+|---|---|---|---|
+| **1. Original safe read** | Caller's own client (e.g. browser, `curl`, API client) | Application reachability and HTTP status (200 vs 401/403 vs timeout) | Cannot distinguish which Wayfork exit carried it without flow evidence |
+| **2. Sampled traffic (`observed`)** | Bounded, filtered Clash `/connections` sample (`connections` / `doctor --after-change`) | Which outbound (`tunnelId`, `network`, `ageMs`, `changeId`) sing-box actually selected for matching flows after the change | Absence of a sample (`observed: null`) means **unknown** (short flow closed between 1 s polls), not failure or bypass |
+| **3. Forced probe (`probe`)** | On-demand `probe HOST --via EXIT` (`GET https://<host>/`, `FC-096`) | Whether sing-box can reach `HOST` right now over `EXIT` with an empty/generic HTTPS GET | **Never** proves the route of the original client's request, and **never** overrides HTTP 401/403 on an authenticated endpoint |
+
+- **Bounded filtered observation (`observed`):** While routing is On, `doctor` queries the
+  daemon/service's latest decoded `/connections` snapshot filtered strictly to flows matching
+  the requested `target` (and optional `--process` / `--network`) whose flow `start` (or
+  sample timestamp) is at or after the `--after-change <change-id>` applied timestamp and
+  under the confirmed post-change runtime `planHash` / generation. Pre-change flows and
+  ambiguous concurrent flows (e.g. multiple active outbounds for the same target without a
+  distinguishing process/transport discriminator) are rejected rather than guessed. For a
+  group exit, `observed` records both the group `exitId` and the resolved active member
+  (`memberTunnelId`). Unrelated hosts and processes are never returned by `doctor`.
+- **On-demand `probe` remains explicit:** `doctor` never executes `probe` implicitly.
+- **HTTP 401/403 distinction:** A caller that receives HTTP 401 or 403 over an expected
+  tunnel (`EXPECTED_ROUTE_OBSERVED`) faces `APPLICATION_AUTH_ERROR`, not a VPN transport
+  failure; `next` stops or points to application credentials rather than tunnel repair.
+
+```json
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "code": "TUNNEL_DISABLED",
+  "target": "jira.example.com",
+  "query": {"host": "jira.example.com", "network": "tcp", "process": null},
+  "configured": {
+    "ruleId": "00000000-0000-4000-8000-000000000101",
+    "listId": "00000000-0000-4000-8000-000000000021",
+    "list": "Work",
+    "ruleEnabled": true,
+    "listEnabled": true,
+    "exit": "Office",
+    "tunnelId": "00000000-0000-4000-8000-000000000001",
+    "tunnelEnabled": false,
+    "skipReason": "tunnelDisabled"
+  },
+  "effective": {
+    "exit": "Direct",
+    "reason": "configured_exit_skipped"
+  },
+  "planSync": "in_sync",
+  "simulation": {
+    "enableTunnelId": "00000000-0000-4000-8000-000000000001",
+    "intendedRuleWins": true,
+    "enabledRulesUsingExit": 11,
+    "engineMayRestart": true
+  },
+  "observed": null,
+  "stateRef": "sr_v1_9a4f2c10",
+  "next": {
+    "kind": "command",
+    "requires": "permission_to_enable_configured_tunnel",
+    "effects": {
+      "enabledRulesUsingExit": 11,
+      "defaultImpact": false,
+      "groupImpact": 0,
+      "engineMayRestart": true,
+      "rollbackSeconds": 60
+    },
+    "argv": [
+      "wayforkctl",
+      "tunnels",
+      "enable",
+      "00000000-0000-4000-8000-000000000001",
+      "--if-state",
+      "sr_v1_9a4f2c10",
+      "--wait",
+      "20s",
+      "--json"
+    ]
+  }
+}
+```
+
 ## Out of scope
 
-- **Live connection view** (second L2 bullet): the daemon already fetches
-  `/connections` for F9 but forwards aggregates only; showing hosts per connection in the
-  app is a privacy decision (destination hosts leave the daemon) and a separate design.
-- Resolving through the running engine ("ask sing-box"): not needed — the static answer is
-  the contract, and the caveats cover where reality diverges.
+- **Live connection view** (second L2 bullet in the GUI): the daemon forwards aggregates for
+  the popover/cards; adding a full GUI live-connections page remains a separate UI design.
+  Under F25, `wayforkctl connections` (`FC-014`) and `wayforkctl doctor` (`FC-013`) expose
+  bounded, explicitly filtered runtime flow samples through the same-user control channel
+  ([09-wayforkctl.md](09-wayforkctl.md)).
+- Resolving through the running engine ("ask sing-box"): static `RuleTrace` remains the
+  route-explanation contract, supplemented in `doctor` by `planHash` checks and bounded
+  post-change flow observations.
 - IPv6 queries: with IPv6 support (Later).

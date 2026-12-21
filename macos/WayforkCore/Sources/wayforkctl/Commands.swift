@@ -62,7 +62,7 @@ func fail(_ message: String, code: Int32 = 2) -> Never {
     exit(code)
 }
 
-/// `--name value`, repeated `--name value`, `--flag` and positionals.
+/// `--name value`, repeated `--name value`, `--flag`, `--` end-of-options and positionals.
 struct Arguments {
     var positionals: [String] = []
     private var values: [String: [String]] = [:]
@@ -70,15 +70,20 @@ struct Arguments {
 
     init(_ arguments: ArraySlice<String>, valued: Set<String>, flags known: Set<String>) throws {
         var iterator = arguments.makeIterator()
+        var endOfOptions = false
         while let argument = iterator.next() {
-            if valued.contains(argument) {
+            if !endOfOptions && argument == "--" {
+                endOfOptions = true
+                continue
+            }
+            if !endOfOptions && valued.contains(argument) {
                 guard let value = iterator.next() else {
                     throw Usage(description: "\(argument) needs a value")
                 }
                 values[argument, default: []].append(value)
-            } else if known.contains(argument) {
+            } else if !endOfOptions && known.contains(argument) {
                 flags.insert(argument)
-            } else if argument.hasPrefix("--") {
+            } else if !endOfOptions && argument.hasPrefix("-") {
                 throw Usage(description: "unknown option \(argument)")
             } else {
                 positionals.append(argument)
@@ -124,8 +129,7 @@ func runLogs(_ arguments: ArraySlice<String>) throws {
     }
     if let tail = try args.int("--tail") { query.tail = tail }
 
-    let directory = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Logs/Wayfork", isDirectory: true)
+    let directory = ControlPaths.effectiveLogDirectory()
     var lines = query.run([
         LogArchive.lines(directory: directory, name: "runtime", query: query),
         LogArchive.lines(directory: directory, name: "wayfork", query: query),
@@ -133,7 +137,7 @@ func runLogs(_ arguments: ArraySlice<String>) throws {
 
     var redacted = 0
     if !args.has("--raw") {
-        let storeURL = StoreRepository.defaultDirectory().appendingPathComponent(
+        let storeURL = ControlPaths.effectiveStoreDirectory().appendingPathComponent(
             StoreRepository.fileName)
         if let data = try? Data(contentsOf: storeURL), let store = try? StoreCodec.decode(data) {
             let redactor = LogRedactor(store: store)
@@ -174,26 +178,143 @@ private func note(_ message: String) {
 // MARK: - Control socket
 
 func runControl(_ command: String, _ arguments: ArraySlice<String>) throws {
+    let socketPath = ControlPaths.effectiveSocket().path
+    var wrapEnvelope = false
+    var pagination: PaginationOptions?
+    var legacyListsJSON = false
     let request: ControlRequest
+
     switch command {
-    case "status", "failed", "confirm", "revert":
-        let args = try Arguments(arguments, valued: [], flags: [])
-        guard args.positionals.isEmpty else {
-            throw Usage(description: "\(command) takes no arguments")
+    case "doctor":
+        let args = try Arguments(
+            arguments,
+            valued: ["--process", "--network", "--after-change"],
+            flags: ["--offline", "--json"])
+        guard args.positionals.count == 1 else {
+            throw Usage(
+                description:
+                    "doctor TARGET [--process PATH] [--network tcp|udp] [--after-change CHANGE_ID] [--offline] [--json]"
+            )
         }
-        let method: ControlMethod =
-            switch command {
-            case "status": .status
-            case "failed": .failed
-            case "confirm": .confirm
-            default: .revert
+        var network: RuleNetwork?
+        if let rawNet = args.value("--network") {
+            guard let parsed = RuleNetwork(rawValue: rawNet.lowercased()) else {
+                throw Usage(description: "--network needs tcp or udp, got \(rawNet)")
             }
-        request = ControlRequest(method: method)
+            network = parsed
+        }
+        let target = args.positionals[0]
+        let process = args.value("--process")
+        guard
+            RuleTrace.parseDiagnosticQuery(
+                target: target, process: process, network: network) != nil
+        else {
+            if let process, RuleTrace.parseDiagnosticQuery(target: target) != nil {
+                throw Usage(description: "invalid --process path: \(process)")
+            }
+            throw Usage(description: "invalid target \(target) (expected host, IPv4/CIDR, or .app)")
+        }
+        if args.has("--offline") {
+            guard args.value("--after-change") == nil else {
+                throw Usage(description: "--after-change cannot be used with --offline")
+            }
+            try runOfflineDoctor(target: target, process: process, network: network)
+            return
+        }
+        wrapEnvelope = true
+        request = ControlRequest(
+            method: .doctor,
+            params: ControlParams(
+                network: network,
+                target: target,
+                process: process,
+                afterChange: args.value("--after-change")))
+    case "probe":
+        let args = try Arguments(arguments, valued: ["--via"], flags: ["--json"])
+        guard args.positionals.count == 1, let via = args.value("--via"), !via.isEmpty else {
+            throw Usage(description: "probe HOST --via EXIT [--json]")
+        }
+        let caps = try negotiateCapabilities(socketPath: socketPath)
+        guard caps.supports(operation: "probe") else {
+            throw CLIError(
+                code: "CAPABILITY_UNAVAILABLE",
+                message: "probe is not supported by the running app",
+                exitCode: 1,
+                recovery: "Run `wayforkctl capabilities --json` to inspect live support.",
+                writesPerformed: false
+            )
+        }
+        wrapEnvelope = true
+        request = ControlRequest(
+            method: .probe,
+            params: ControlParams(via: via, host: args.positionals[0]))
+    case "status":
+        let args = try Arguments(arguments, valued: [], flags: ["--json"])
+        guard args.positionals.isEmpty else {
+            throw Usage(description: "status takes no arguments")
+        }
+        wrapEnvelope = args.has("--json")
+        request = ControlRequest(method: .status)
+    case "failed":
+        let args = try Arguments(
+            arguments, valued: ["--limit", "--cursor"], flags: ["--json"])
+        guard args.positionals.isEmpty || args.positionals == ["list"] else {
+            throw Usage(description: "failed [list]")
+        }
+        wrapEnvelope = args.has("--json") || args.positionals == ["list"]
+        request = ControlRequest(method: .failed)
+    case "confirm", "revert":
+        let args = try Arguments(arguments, valued: [], flags: ["--json"])
+        guard args.positionals.count <= 1 else {
+            throw Usage(description: "\(command) [changeId]")
+        }
+        let isJSON = args.has("--json")
+        if let changeId = args.positionals.first {
+            let caps = try negotiateCapabilities(socketPath: socketPath)
+            guard caps.protocolVersion >= 2,
+                caps.supports(operation: command),
+                caps.supports(operation: "changes.inspect"),
+                caps.supportedWriteFeatures.contains("guarded_changes_v1")
+            else {
+                throw CLIError(
+                    code: "CAPABILITY_UNAVAILABLE",
+                    message: "\(command) \(changeId) requires F25 guarded changes support",
+                    exitCode: 1,
+                    recovery: "Use bare `wayforkctl \(command)` for legacy pending changes.",
+                    writesPerformed: false
+                )
+            }
+            wrapEnvelope = true
+            request = ControlRequest(
+                method: command == "confirm" ? .confirm : .revert,
+                params: ControlParams(changeId: changeId, protocolVersion: 2))
+        } else {
+            wrapEnvelope = isJSON
+            request = ControlRequest(
+                method: command == "confirm" ? .confirm : .revert,
+                params: ControlParams(protocolVersion: isJSON ? 2 : nil))
+        }
+    case "changes":
+        wrapEnvelope = true
+        request = try parseChangesInspectCommand(arguments: arguments, socketPath: socketPath)
     case "lists":
         let args = try Arguments(
-            arguments, valued: ["--via", "--confirm-within"],
-            flags: ["--json", "--dry-run"])
-        if args.positionals.isEmpty {
+            arguments,
+            valued: [
+                "--via", "--confirm-within", "--limit", "--cursor", "--if-state", "--wait",
+                "--request-id",
+            ],
+            flags: ["--json", "--dry-run", "--offline"])
+        let isInspect = args.positionals.first == "inspect" && args.positionals.count <= 2
+        if args.positionals.isEmpty || isInspect {
+            let paginated = args.value("--limit") != nil || args.value("--cursor") != nil
+            if args.has("--offline") {
+                try runOfflineLists(pagination: try PaginationOptions.parse(from: args))
+                return
+            }
+            if paginated { pagination = try PaginationOptions.parse(from: args) }
+            legacyListsJSON = args.has("--json") && !paginated && !isInspect
+            wrapEnvelope = paginated || (isInspect && args.has("--json"))
             request = ControlRequest(method: .listsList)
         } else {
             guard args.positionals.count == 2, args.positionals[0] == "set",
@@ -201,74 +322,154 @@ func runControl(_ command: String, _ arguments: ArraySlice<String>) throws {
             else {
                 throw Usage(description: "lists set <list name or id> --via <exit|default>")
             }
+            wrapEnvelope = args.has("--json")
             request = ControlRequest(
                 method: .listsSet,
                 params: ControlParams(
                     via: via, confirmWithin: try args.int("--confirm-within"),
-                    dryRun: args.has("--dry-run"), list: args.positionals[1]))
+                    dryRun: args.has("--dry-run"), list: args.positionals[1],
+                    ifState: args.value("--if-state"), wait: args.value("--wait"),
+                    requestId: args.value("--request-id")))
         }
     case "rules":
-        request = try rulesRequest(arguments)
+        let parsed = try parseRulesCommand(arguments)
+        if let offline = parsed.offline {
+            try runOfflineRules(via: offline.via, pagination: offline.pagination)
+            return
+        }
+        request = parsed.request!
+        pagination = parsed.pagination
+        wrapEnvelope = parsed.wrapEnvelope
     case "log-level":
-        let args = try Arguments(arguments, valued: ["--confirm-within"], flags: [])
+        let args = try Arguments(
+            arguments,
+            valued: ["--confirm-within", "--if-state", "--wait", "--request-id"],
+            flags: ["--json", "--dry-run"])
         guard args.positionals.count == 1,
             let level = LogLevel(rawValue: args.positionals[0].lowercased())
         else { throw Usage(description: "log-level error | warning | info | debug") }
+        wrapEnvelope = args.has("--json")
         request = ControlRequest(
             method: .logLevelSet,
-            params: ControlParams(level: level, confirmWithin: try args.int("--confirm-within")))
+            params: ControlParams(
+                level: level, confirmWithin: try args.int("--confirm-within"),
+                dryRun: args.has("--dry-run") ? true : nil,
+                ifState: args.value("--if-state"), wait: args.value("--wait"),
+                requestId: args.value("--request-id")))
     case "reconnect":
-        let args = try Arguments(arguments, valued: [], flags: [])
+        let args = try Arguments(
+            arguments, valued: ["--if-state", "--wait", "--request-id"],
+            flags: ["--json", "--dry-run"])
         guard args.positionals.count == 1 else {
             throw Usage(description: "reconnect <tunnel name or id>")
         }
+        wrapEnvelope = args.has("--json")
         request = ControlRequest(
-            method: .reconnect, params: ControlParams(tunnel: args.positionals[0]))
+            method: .reconnect,
+            params: ControlParams(
+                tunnel: args.positionals[0],
+                dryRun: args.has("--dry-run") ? true : nil,
+                ifState: args.value("--if-state"), wait: args.value("--wait"),
+                requestId: args.value("--request-id")))
+    case "tunnels" where arguments.first == "enable":
+        wrapEnvelope = true
+        request = try parseGuardedTunnelCommand(
+            method: .tunnelsEnable, operationName: "tunnels.enable",
+            arguments: arguments.dropFirst(), socketPath: socketPath)
+    case "tunnels" where arguments.first == "disable":
+        wrapEnvelope = true
+        request = try parseGuardedTunnelCommand(
+            method: .tunnelsDisable, operationName: "tunnels.disable",
+            arguments: arguments.dropFirst(), socketPath: socketPath)
+    case "tunnels" where arguments.first == "retry":
+        let args = try Arguments(
+            arguments.dropFirst(), valued: ["--if-state", "--wait", "--request-id"],
+            flags: ["--json", "--dry-run"])
+        guard args.positionals.count == 1 else {
+            throw Usage(description: "tunnels retry <tunnel name or id>")
+        }
+        wrapEnvelope = true
+        request = ControlRequest(
+            method: .reconnect,
+            params: ControlParams(
+                tunnel: args.positionals[0],
+                dryRun: args.has("--dry-run") ? true : nil,
+                ifState: args.value("--if-state"), wait: args.value("--wait"),
+                requestId: args.value("--request-id")))
     default:
-        throw Usage(description: "unknown command \(command); see wayforkctl help")
+        try runCatalogOperation(command: command, arguments: arguments, socketPath: socketPath)
+        return
+    }
+
+    if isMutatingMethod(request.method) {
+        try negotiateBeforeMutation(request: request, socketPath: socketPath)
     }
 
     let reply: Data
     do {
-        // Probe a new method before sending a list-scoped mutation. Older apps silently
-        // ignore unknown JSON keys; discovering that after an unscoped write is too late.
-        if request.method == .rulesAdd, request.params.list != nil {
-            let probe = try ControlClient.send(
-                ControlRequest(method: .listsList),
-                path: ControlPaths.socket().path)
-            if case .failure = try ControlWire.decodeReply(probe) {
-                fail(
-                    "this app does not support rule lists; update Wayfork (nothing changed)",
-                    code: 1)
-            }
-        }
-        reply = try ControlClient.send(request, path: ControlPaths.socket().path)
+        let timeoutSeconds = clientTimeoutSeconds(for: request)
+        reply = try ControlClient.send(request, path: socketPath, timeout: timeoutSeconds)
     } catch ControlSocketError.notRunning {
-        fail(ControlSocketError.notRunning.description, code: 3)
+        throw CLIError(
+            code: "APP_NOT_RUNNING",
+            message: ControlSocketError.notRunning.description,
+            exitCode: 3,
+            writesPerformed: false
+        )
     }
+
     switch try ControlWire.decodeReply(reply) {
     case .success(let result):
-        let data = try JSONSerialization.data(
-            withJSONObject: result,
-            options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes, .fragmentsAllowed])
-        FileHandle.standardOutput.write(data + Data("\n".utf8))
-        // An app that predates F23 drops the unknown `network` key and adds a rule for
-        // both networks; say so instead of exiting 0.
+        if let pagination, let array = result as? [Any] {
+            try paginateAndWrite(items: array, runtimeVerified: true, options: pagination)
+        } else if wrapEnvelope && !legacyListsJSON, var dict = result as? [String: Any] {
+            if dict["schemaVersion"] == nil {
+                dict["schemaVersion"] = ControlCatalog.currentSchemaVersion
+            }
+            if dict["ok"] == nil { dict["ok"] = true }
+            if dict["code"] == nil { dict["code"] = "OK" }
+            try writeStdoutJSONObject(dict)
+            if dict["ok"] as? Bool == false { exit(1) }
+        } else if wrapEnvelope && !legacyListsJSON, let array = result as? [Any] {
+            try paginateAndWrite(
+                items: array, runtimeVerified: true,
+                options: PaginationOptions(limit: 100, offset: 0))
+        } else {
+            try writeStdoutJSONObject(result)
+            if let dict = result as? [String: Any], dict["ok"] as? Bool == false {
+                exit(1)
+            }
+        }
         if request.method == .rulesAdd, let network = request.params.network,
             networkOfAddedRule(result) != network.rawValue
         {
-            fail(
-                "the app ignored --network (it predates F23) and the rule covers TCP and UDP; "
-                    + "run `wayforkctl revert` and update Wayfork", code: 1)
+            throw CLIError(
+                code: "UNSUPPORTED_PARAMETER",
+                message:
+                    "the app ignored --network (it predates F23) and the rule covers TCP and UDP; "
+                    + "run `wayforkctl revert` and update Wayfork",
+                exitCode: 1
+            )
         }
     case .failure(let error):
-        if [.listsList, .listsSet].contains(request.method),
+        if [.listsList, .listsSet, .doctor, .probe].contains(request.method),
             error.message.localizedCaseInsensitiveContains("malformed")
                 || error.message.localizedCaseInsensitiveContains("unknown method")
         {
-            fail("this app does not support rule lists; update Wayfork (nothing changed)", code: 1)
+            throw CLIError(
+                code: "CAPABILITY_UNAVAILABLE",
+                message:
+                    "this app does not support \(request.method.rawValue); update Wayfork (nothing changed)",
+                exitCode: 1,
+                writesPerformed: false
+            )
         }
-        fail("\(error.code.rawValue): \(error.message)", code: 1)
+        throw CLIError(
+            code: error.code.rawValue.uppercased(),
+            message: "\(error.code.rawValue): \(error.message)",
+            exitCode: 1,
+            writesPerformed: false
+        )
     }
 }
 
@@ -279,18 +480,47 @@ private func networkOfAddedRule(_ result: Any) -> String? {
     return rule["network"] as? String
 }
 
-private func rulesRequest(_ arguments: ArraySlice<String>) throws -> ControlRequest {
+private struct ParsedRulesCommand {
+    var offline: (via: String?, pagination: PaginationOptions)?
+    var request: ControlRequest?
+    var pagination: PaginationOptions?
+    var wrapEnvelope: Bool
+}
+
+private func parseRulesCommand(_ arguments: ArraySlice<String>) throws -> ParsedRulesCommand {
     let args = try Arguments(
-        arguments, valued: ["--via", "--list", "--confirm-within", "--network"],
-        flags: ["--dry-run"])
+        arguments,
+        valued: [
+            "--via", "--list", "--confirm-within", "--network", "--limit", "--cursor",
+            "--if-state", "--wait", "--request-id",
+        ],
+        flags: ["--dry-run", "--offline", "--json"])
     let confirmWithin = try args.int("--confirm-within")
     let dryRun = args.has("--dry-run") ? true : nil
+    let ifState = args.value("--if-state")
+    let wait = args.value("--wait")
+    let requestId = args.value("--request-id")
+
     switch args.positionals.first {
-    case nil:
+    case nil, "inspect":
+        guard args.positionals.count <= 2 else {
+            throw Usage(description: "rules inspect [filter]")
+        }
         guard args.value("--list") == nil else {
             throw Usage(description: "--list applies to rules add only")
         }
-        return ControlRequest(method: .rulesList, params: ControlParams(via: args.value("--via")))
+        let paginated = args.value("--limit") != nil || args.value("--cursor") != nil
+        if args.has("--offline") {
+            return ParsedRulesCommand(
+                offline: (args.value("--via"), try PaginationOptions.parse(from: args)),
+                wrapEnvelope: true)
+        }
+        let pageOpts = paginated ? try PaginationOptions.parse(from: args) : nil
+        return ParsedRulesCommand(
+            request: ControlRequest(
+                method: .rulesList, params: ControlParams(via: args.value("--via"))),
+            pagination: pageOpts,
+            wrapEnvelope: args.has("--json") || paginated)
     case "add":
         guard args.positionals.count == 2, args.value("--via") != nil || args.value("--list") != nil
         else {
@@ -311,12 +541,14 @@ private func rulesRequest(_ arguments: ArraySlice<String>) throws -> ControlRequ
             }
             network = parsed
         }
-        return ControlRequest(
-            method: .rulesAdd,
-            params: ControlParams(
-                pattern: args.positionals[1], via: args.value("--via"),
-                confirmWithin: confirmWithin,
-                dryRun: dryRun, network: network, list: args.value("--list")))
+        return ParsedRulesCommand(
+            request: ControlRequest(
+                method: .rulesAdd,
+                params: ControlParams(
+                    pattern: args.positionals[1], via: args.value("--via"),
+                    confirmWithin: confirmWithin, dryRun: dryRun, network: network,
+                    list: args.value("--list"), ifState: ifState, wait: wait, requestId: requestId)),
+            wrapEnvelope: args.has("--json"))
     case "remove":
         guard args.value("--list") == nil else {
             throw Usage(description: "--list applies to rules add only; remove by rule id")
@@ -324,11 +556,119 @@ private func rulesRequest(_ arguments: ArraySlice<String>) throws -> ControlRequ
         guard args.positionals.count == 2 else {
             throw Usage(description: "rules remove <pattern|id>")
         }
-        return ControlRequest(
-            method: .rulesRemove,
-            params: ControlParams(
-                pattern: args.positionals[1], confirmWithin: confirmWithin, dryRun: dryRun))
+        return ParsedRulesCommand(
+            request: ControlRequest(
+                method: .rulesRemove,
+                params: ControlParams(
+                    pattern: args.positionals[1], confirmWithin: confirmWithin, dryRun: dryRun,
+                    ifState: ifState, wait: wait, requestId: requestId)),
+            wrapEnvelope: args.has("--json"))
     case let other?:
         throw Usage(description: "rules: unknown subcommand \(other) (add | remove)")
     }
+}
+
+private func isMutatingMethod(_ method: ControlMethod) -> Bool {
+    switch method {
+    case .listsSet, .rulesAdd, .rulesRemove, .logLevelSet, .reconnect: true
+    default: false
+    }
+}
+
+private func negotiateBeforeMutation(request: ControlRequest, socketPath: String) throws {
+    let caps = try negotiateCapabilities(socketPath: socketPath)
+    let opMethod = ControlRegistry.catalogMethod(for: request.method)
+    guard caps.supports(operation: opMethod) else {
+        throw CLIError(
+            code: "CAPABILITY_UNAVAILABLE",
+            message: "\(opMethod) is not supported by the running app",
+            exitCode: 1,
+            writesPerformed: false
+        )
+    }
+    if request.method == .rulesAdd && request.params.list != nil
+        && !caps.supportedWriteFeatures.contains("lists")
+    {
+        throw CLIError(
+            code: "UNSUPPORTED_PARAMETER",
+            message:
+                "this app does not support rule lists (--list); update Wayfork (nothing changed)",
+            exitCode: 1,
+            writesPerformed: false
+        )
+    }
+    if request.method == .rulesAdd && request.params.network != nil
+        && !caps.supportedWriteFeatures.contains("networkScope")
+    {
+        throw CLIError(
+            code: "UNSUPPORTED_PARAMETER",
+            message:
+                "this app does not support --network scoping; update Wayfork (nothing changed)",
+            exitCode: 1,
+            writesPerformed: false
+        )
+    }
+    if request.params.ifState != nil || request.params.wait != nil
+        || request.params.requestId != nil
+    {
+        if caps.protocolVersion < 2 || !caps.supports(operation: "changes.inspect") {
+            throw CLIError(
+                code: "UNSUPPORTED_PARAMETER",
+                message: "this app does not support F25 guarded write modifiers yet",
+                exitCode: 1,
+                writesPerformed: false
+            )
+        }
+    }
+    if request.method == .reconnect && caps.hasHelperMismatch {
+        throw CLIError(
+            code: "VERSION_MISMATCH",
+            message:
+                "helper version \(caps.helperVersion ?? "unknown") does not match app \(caps.appVersion)",
+            exitCode: 1,
+            recovery: "Reinstall the Wayfork helper before retrying connections.",
+            writesPerformed: false
+        )
+    }
+}
+
+private func runCatalogOperation(
+    command: String,
+    arguments: ArraySlice<String>,
+    socketPath: String
+) throws {
+    let fullArgv = [command] + Array(arguments)
+    guard let match = ControlCatalog.shared.operation(forCommandTokens: fullArgv) else {
+        throw Usage(description: "unknown command \(command); see wayforkctl help")
+    }
+    let validated = try ControlArgumentValidator.validate(
+        arguments: Array(fullArgv.dropFirst(match.matchedCount)),
+        operation: match.operation
+    )
+    let caps = try negotiateCapabilities(socketPath: socketPath)
+    if caps.hasHelperMismatch && ["C", "D", "O"].contains(validated.operation.risk) {
+        throw CLIError(
+            code: "VERSION_MISMATCH",
+            message:
+                "helper version \(caps.helperVersion ?? "unknown") does not match app \(caps.appVersion)",
+            exitCode: 1,
+            recovery: "Reinstall the Wayfork helper before mutating connectivity.",
+            writesPerformed: false
+        )
+    }
+    guard caps.supports(operation: validated.operation.method) else {
+        throw CLIError(
+            code: "CAPABILITY_UNAVAILABLE",
+            message: "\(validated.operation.method) is not supported by the running app",
+            exitCode: 1,
+            recovery: "Run `wayforkctl capabilities --json` to inspect live support.",
+            writesPerformed: false
+        )
+    }
+    throw CLIError(
+        code: "NOT_IMPLEMENTED_YET",
+        message: "\(validated.operation.method) is not implemented in this CLI build",
+        exitCode: 1,
+        writesPerformed: false
+    )
 }

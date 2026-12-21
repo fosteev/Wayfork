@@ -97,7 +97,7 @@ extension AppModel {
 
     /// Whether `target` is absent from the running engine (off, missing secret, or OpenVPN
     /// not connected); nil when sing-box has an active outbound for it.
-    private func probeExitInactiveReason(for target: RuleTarget) -> String? {
+    func probeExitInactiveReason(for target: RuleTarget) -> String? {
         switch target {
         case .direct:
             return nil

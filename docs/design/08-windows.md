@@ -1417,6 +1417,117 @@ absent `rules` field (`nil`) signals an older service (`—` in the UI), while a
 Rules page isolates live traffic subscriptions to its traffic/rate cells so inline editing is
 not rebuilt on 1 s traffic ticks.
 
+## Full control through wayforkctl (F25)
+
+> Feature scope approved 2026-12-18 ([WM23](../ROADMAP-windows.md#wm23--full-control-through-wayforkctl-f25));
+> design status **approved 2026-12-20**. Common wire, catalog, state, and
+> safety contracts live in [09-wayforkctl.md](09-wayforkctl.md) and
+> [07-rule-testing.md](07-rule-testing.md).
+
+### 1. Per-user, per-session Flutter control named pipe
+
+- **Endpoint separation:** While running, the Flutter desktop app creates a deterministic
+  per-user, per-session named pipe `\\.\pipe\wayfork-app-<sid>-<sessionId>` (where `<sid>`
+  is the current user's SID string and `<sessionId>` is the active Windows Session ID from
+  `ProcessIdToSessionId`). This pipe is strictly separate from the `LocalSystem` service
+  pipe `\\.\pipe\wayfork`.
+- **Trust boundary preserved:** `wayfork-service.exe` never owns, reads, or writes
+  `store.json`, `secrets.dat` (CurrentUser DPAPI), or `control-pending.json`, and never
+  gains source-rule/list mutation endpoints. All source reads, DPAPI-backed operations,
+  counterfactual simulations, and guarded edits execute inside the user's Flutter process.
+
+### 2. Pipe security, transport, and app lifecycle
+
+- **DACL & remote rejection:** Created with `PIPE_REJECT_REMOTE_CLIENTS` and a restrictive
+  SDDL granting full control solely to the current user's SID (`D:P(A;;GA;;;<USER_SID>)`) —
+  no `AU` (Authenticated Users) and no `BA` (Built-in Administrators) cross-session grant.
+- **Peer attestation on every accept:** Before reading a request, the Flutter pipe server
+  calls `GetNamedPipeClientProcessId`, resolves `ProcessIdToSessionId`, opens the client
+  process token (`OpenProcessToken` + `TokenUser`), and drops any connection whose token
+  SID or Windows Session ID does not equal the app's own user SID and session ID.
+- **Framing, caps & timeouts:** Newline-delimited UTF-8 JSON, one request per connection
+  (mirrors macOS `control.sock`). Max request payload **64 KiB**; server request-read /
+  handshake timeout **5 s**; client response timeout accommodates bounded `--wait` (up to
+  **30 s** + short transport grace, clamped to the rollback deadline); paginated replies obey
+  the common byte/page cap ([09-wayforkctl.md](09-wayforkctl.md)).
+- **Single-instance & non-blocking teardown:** Secondary `wayfork.exe` launches hand off
+  to the running instance without stealing or deleting the active pipe. On app exit, the
+  listener cancels pending `ConnectNamedPipe` I/O immediately and closes handles without
+  blocking tray/window shutdown; on crash or restart, the app re-creates its pipe only after
+  finishing startup journal recovery.
+
+### 3. Dual-endpoint routing in Go `cmd/wayforkctl`
+
+Go `cmd/wayforkctl` routes commands explicitly by endpoint — never by fallback:
+
+| Endpoint | Routed commands | Compatibility & boundaries |
+|---|---|---|
+| **Flutter app pipe** (`\\.\pipe\wayfork-app-<sid>-<sessionId>`) | `help` (local catalog + `capabilities` handshake), `capabilities`, `doctor`, `status --json` / `status --app`, `connections` when passed F25 flags (`--app`, `--limit`, `--cursor`), `failed`, `lists *`, `rules *`, `tunnels *` (including `tunnels.retry` / `tunnels.retry-many`), `groups *`, `proxies *`, `routing *`, `blocking *`, `settings *`, `subscriptions *`, `backup *`, `diagnostics.export`, `changes.inspect`, `confirm <id>`, `revert <id>`, `ui.*`, `recovery.*` | Uses the F25 JSON envelope on stdout for both success and error. If the app pipe is missing/refusing, exits **3** (`APP_NOT_RUNNING`) with zero fallback to service writes. |
+| **Service pipe** (`\\.\pipe\wayfork`) | Legacy developer/service surface preserved verbatim: `info`, bare legacy `status` (service shape), `stop`, `apply`, legacy `reconnect <id>`, `watch`, `diagnostics`, `logs` (service tails via `collectDiagnostics`), bare legacy `connections`, `explain`, `plan` | Retains existing shapes, flags, exit codes, and `PipeSecurity` ACL (`AU` read-only vs `BA`/install-dir checks). **Hard safety rule:** `wayforkctl` **never** translates an unavailable Flutter app command into a raw service `apply` or `stop`. |
+
+### 4. Flutter pending journal & apply serialization
+
+- **Durable inverse before apply:** The Flutter app maintains `control-pending.json` under
+  `%LOCALAPPDATA%\Wayfork\` with the exact same lifecycle contract as macOS
+  ([09-wayforkctl.md](09-wayforkctl.md)). The inverse record is persisted and flushed to disk
+  **before** calling `AppModel` apply or `service.apply(plan)`.
+- **Single serialization queue:** CLI mutations, deadline reverts, explicit `confirm`/`revert`,
+  and GUI edits share one serialized mutation/apply queue inside `AppModel`. A concurrent
+  GUI edit while a CLI change is pending keeps the newer GUI change winning on field-level
+  inverse reconciliation (never blindly restoring an older snapshot).
+- **Service disconnect & app restart resilience:** Because `wayfork-service.exe` keeps
+  running the last applied plan across Flutter restarts, a restarted Flutter instance
+  **first** loads `control-pending.json`, runs durable leftover rollback locally on `store.json`
+  (preserving any corrupt-journal block `JOURNAL_CORRUPT`), and **only then** pushes the
+  reconciled `RuntimePlan` to the service pipe (if `desiredOn == true`). If the service pipe
+  drops mid-apply, the forward change remains recoverable via `changes.inspect` / `revert <id>`
+  or deadline expiry rather than reporting success.
+
+### 5. Unattended, lock-screen, and Windows platform deltas
+
+- **Logged-in but locked desktop:** Same-user background calls work over the per-session pipe
+  while the workstation is locked. If CurrentUser DPAPI decryption succeeds, credentialed
+  reads/tunnels work normally (Acceptance Case A). If DPAPI is unavailable or the user profile
+  is unloaded (`CREDENTIALS_UNAVAILABLE`), the app refuses silent writes/deletes and returns
+  `next.kind = "user_action"` naming the exact unlock/re-entry step (`FC-036`–`FC-039`).
+- **Absent tray app / missing service:** If the Flutter app is not running, `cmd/wayforkctl`
+  exits **3** (`APP_NOT_RUNNING`) and never implicitly launches `wayfork.exe`. If the app is
+  running but `wayfork-service` is missing, stopped, or version-mismatched, `recovery.status`
+  and connectivity writes return `SERVICE_UNAVAILABLE` / `VERSION_MISMATCH` with
+  `next.kind = "user_action"` pointing to `recovery.repair` (Installed apps → Modify →
+  Repair, `FC-012`) — zero UAC/MSI invocation.
+- **Platform capability & delta matrix:**
+  - **App rules & processes:** normalized `.exe` paths (case-insensitive matching on Windows;
+    no `.app` bundles; `applications.list` `FC-016` enumerates running user processes without
+    elevation bypass).
+  - **Transports & protocols:** `tunnels.import-link` / `replace-link` reject `type=xhttp`
+    on Windows (`PLATFORM_UNSUPPORTED`, `FC-030`/`FC-031`) until the Windows twin lands.
+  - **Welcome guide (F22/WM20, `FC-120`–`FC-129`):** `guide.*` operations (`FC-120`–`FC-127`)
+    return `PLATFORM_UNSUPPORTED` (`guide_not_implemented_on_windows`) until WM20 ships.
+    `FC-128` (site-pick transaction) and `FC-129` (browser try-it) have no guide UI on
+    Windows; callers compose `rules.add` + `routing.default-set` and perform the original
+    safe read in their own client.
+  - **Startup & notifications (`FC-101`, `FC-104`):** `RegistryLaunchAtLogin` reads/writes
+    `HKCU\...\Run` only and cannot observe Windows Settings Startup suppression (`effectiveState: "unknown"`
+    when externally suppressed); toast permission state is likewise reported as `"unknown"`
+    when not exposed by the OS API.
+  - **Retry (`FC-006`, `FC-007`):** `tunnels.retry-many IDS` accepts explicit tunnel IDs
+    (mirroring tray `reconnectAll` when all enabled OpenVPN IDs are supplied) and reports
+    per-ID outcomes (retrying enabled OpenVPN children while returning explicit per-ID
+    status for disabled or non-OpenVPN profiles; never silently skips, enables disabled
+    profiles, or restarts sing-box).
+
+### 6. Diagnostics raw-log privacy gate (`FC-091`, `FC-094`, `FC-118`, `FC-119`)
+
+- Today's Windows `DiagnosticsExporter.export` (and `wayforkctl logs` over `collectDiagnostics`)
+  copies raw log tails without server-host/address redaction. Before F25 advertises
+  unattended `diagnostics.export` or `logs.export` on Windows, `DiagnosticsExporter` and the
+  log query path **must** apply `LogRedactor`-equivalent token redaction over configured
+  tunnel endpoints (matching macOS `server-N` rules) or **explicitly withhold** raw log tails
+  with `redactionStatus: "withheld"` when safe redaction is unavailable. Setting
+  `includeServerAddresses` (`FC-119`) permits server addresses in the sanitized config/system
+  sections only and **never** permits unredacted credentials, keys, or UUIDs.
+
 ## Open items
 
 - **t1/pilot-gps user flow (not a Windows issue) — resolved 2026-08-27.** In S5 the
@@ -1648,7 +1759,7 @@ at the pinned version's `main`, OpenVPN `Changes.rst` and sources at `master`,
 ### Configs
 
 Two sing-box configs and the rule-set files, all in `C:\wf\sb\`. Both are the
-[two-tunnels golden](../../macos/WayforkCore/Tests/WayforkCoreTests/Golden/two-tunnels/sing-box.json)
+[two-tunnels golden](../../fixtures/singbox/two-tunnels/sing-box.json)
 adapted for Windows: `interface_name` `Wayfork`, `bind_interface` `Wayfork-N`,
 `process_path` of `openvpn.exe`, `dns-direct` named explicitly (the `local` transport
 loops under the resolver override, 2026-08-26), a third tunnel (second OpenVPN), a Clash

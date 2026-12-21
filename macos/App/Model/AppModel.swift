@@ -72,7 +72,6 @@ final class AppModel {
     var hiddenFailedHosts: Set<String> = []
     /// Last tunnel used by quick add.
     var quickAddTarget: RuleTarget?
-    var controlResolution = ControlResolutionGate()
     var listRouteUndo: ListRouteUndo?
     var listUndoTask: Task<Void, Never>?
     var pendingListInput = ""
@@ -117,13 +116,15 @@ final class AppModel {
     /// F20: when `exitsBaseline` was taken.
     var exitsResetAt: Date?
     private(set) var lastPlan: RuntimePlan?
+    private(set) var lastPlanStore: Store?
     /// F21: why the last apply did not go through; nil after a successful one.
     private(set) var lastApplyError: String?
     /// F21: the control socket (docs/design/09-wayforkctl.md); nil until bootstrap.
     var controlServer: ControlServer?
-    /// F21: the command-line change waiting for `confirm`.
-    var controlPending: PendingControlChange?
-    var controlDeadlineTask: Task<Void, Never>?
+    /// F25: guarded change engine & journal (`control-pending.json`).
+    @ObservationIgnored private(set) lazy var controlEngine = ControlChangeEngine(
+        adapter: AppModelControlAdapter(self))
+    @ObservationIgnored nonisolated(unsafe) private var wakeObserver: (any NSObjectProtocol)?
     private var bootstrapped = false
     /// Re-applies when the system resolvers or the default gateway change: the resolvers are
     /// routed into the TUN (docs/design/03-routing.md, "Notes on specific choices").
@@ -154,6 +155,19 @@ final class AppModel {
         client.onInvalidation = { [weak self] in self?.handleDaemonInvalidation() }
         dnsWatcher = SystemDNS.Watcher(queue: .main) { [weak self] in
             MainActor.assumeIsolated { self?.systemDNSChanged() }
+        }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                await self?.controlEngine.checkDeadlineIfOverdue()
+            }
+        }
+    }
+
+    deinit {
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
         }
     }
 
@@ -364,7 +378,7 @@ final class AppModel {
         } catch {
             logs.app(.error, "cannot load store: \(error)")
         }
-        await revertLeftoverControlChange()
+        await controlEngine.recoverLeftoverOnLaunch(reconcileRuntime: false)
         startControlServer()
         if canPruneOrphans && !persistenceDisabled {
             try? secrets.removeOrphans(keeping: store)
@@ -391,6 +405,7 @@ final class AppModel {
             if status?.engine.isRunning == true || status?.engine == .starting {
                 desiredOn = true
                 logs.app(.info, "reattached to a running helper")
+                await controlEngine.reconcilePendingRuntimeIfNeeded()
             }
         } catch {
             logs.app(.warning, "helper not reachable at launch: \(error.localizedDescription)")
@@ -481,16 +496,24 @@ final class AppModel {
 
     func reconnect(_ tunnelID: UUID) {
         guard client.isConnected else { return }
-        logs.app(.info, "reconnect requested for \(store.tunnel(id: tunnelID)?.name ?? "?")")
         Task {
-            do {
-                let result = try await client.reconnect(tunnelID: tunnelID)
-                if !result.ok, let error = result.error {
-                    logs.app(.warning, "reconnect: \(error)")
-                }
-            } catch {
-                logs.app(.error, "reconnect failed: \(error.localizedDescription)")
+            let result = await reconnectAsync(tunnelID)
+            if !result.ok, let error = result.error {
+                logs.app(.warning, "reconnect: \(error)")
             }
+        }
+    }
+
+    func reconnectAsync(_ tunnelID: UUID) async -> ApplyResult {
+        guard client.isConnected else {
+            return .failure(.notRunning)
+        }
+        logs.app(.info, "reconnect requested for \(store.tunnel(id: tunnelID)?.name ?? "?")")
+        do {
+            return try await client.reconnect(tunnelID: tunnelID)
+        } catch {
+            logs.app(.error, "reconnect failed: \(error.localizedDescription)")
+            return .failure(.internalError(message: error.localizedDescription))
         }
     }
 
@@ -924,8 +947,82 @@ final class AppModel {
         return lastApplyError
     }
 
+    func applyControlAndAwait(
+        expectedPlanHash: String?, tunnelID: UUID?, waitSeconds: Int
+    ) async -> ControlApplyOutcome {
+        guard desiredOn else { return .off }
+        guard client.isConnected else { return .failed(message: "helper not connected") }
+        applyTask?.cancel()
+        applyTask = nil
+        await applyNow(interactive: false)
+        if let error = lastApplyError {
+            return .failed(message: error)
+        }
+        let targetHash = expectedPlanHash ?? lastPlan?.planHash
+        let needsTunnelConnect =
+            tunnelID.flatMap { store.tunnel(id: $0) }.map { $0.isEnabled && $0.kind.hasProcess }
+            ?? false
+        let deadline = Date().addingTimeInterval(TimeInterval(max(0, waitSeconds)))
+        while true {
+            if let fresh = try? await client.getStatus() {
+                handleStatus(fresh)
+            }
+            if case .failed(let reason) = status?.engine {
+                return .failed(message: "routing engine failed: \(reason)")
+            }
+            let planSynced =
+                (targetHash == nil || status?.planHash == targetHash)
+                && (status?.engine.isRunning == true)
+            if planSynced {
+                if !needsTunnelConnect {
+                    return .connected(planHash: status?.planHash)
+                }
+                if let tid = tunnelID {
+                    switch tunnelState(tid) {
+                    case .connected:
+                        return .connected(planHash: status?.planHash)
+                    case .failed(let reason, true):
+                        return .failed(message: "tunnel failed: \(reason)")
+                    default:
+                        break
+                    }
+                }
+            }
+            if Date() >= deadline {
+                let tState = tunnelID.flatMap { tunnelState($0) }.map { "\($0)" }
+                return .pending(
+                    planHash: status?.planHash, tunnelState: tState,
+                    reason: "timed out after \(waitSeconds)s waiting for runtime convergence")
+            }
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+    }
+
+    func areSecretsAccessible(for tunnelID: UUID) -> Bool {
+        guard let tunnel = store.tunnel(id: tunnelID), !missingSecrets.contains(tunnelID) else {
+            return false
+        }
+        do {
+            guard try secrets.read(SecretKey.required(for: tunnel)) != nil else { return false }
+            if case .openVPN(let meta) = tunnel.kind {
+                if meta.needsCredentials, try secrets.read(.credentials(tunnelID)) == nil {
+                    return false
+                }
+                if meta.needsKeyPassphrase, try secrets.read(.keyPassphrase(tunnelID)) == nil {
+                    return false
+                }
+            }
+            if case .wireGuard = tunnel.kind {
+                _ = try secrets.read(.presharedKey(tunnelID))
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
     /// Store → plan → `apply` (docs/design/00-architecture.md, "Runtime plan").
-    func applyNow() async {
+    func applyNow(interactive: Bool = true) async {
         guard desiredOn, client.isConnected else { return }
         let planSecrets: PlanSecrets
         do {
@@ -933,7 +1030,10 @@ final class AppModel {
         } catch {
             lastApplyError = "cannot read secrets: \(error)"
             logs.app(.error, "cannot read secrets: \(error)")
-            Alerts.show(title: "Keychain error", message: "Cannot read tunnel secrets: \(error)")
+            if interactive {
+                Alerts.show(
+                    title: "Keychain error", message: "Cannot read tunnel secrets: \(error)")
+            }
             return
         }
         let hosts = HostResolver.serverHosts(in: store)
@@ -965,6 +1065,7 @@ final class AppModel {
             }
         }
         lastPlan = result.plan
+        lastPlanStore = store
         let openVPN = result.plan.openVPN.count
         let native = result.routedTunnels.count - openVPN
         logs.app(
@@ -975,17 +1076,20 @@ final class AppModel {
             let reply = try await client.apply(result.plan)
             lastApplyError = reply.ok ? nil : reply.error.map { "\($0)" } ?? "apply failed"
             if !reply.ok, let error = reply.error {
-                handleApplyError(error)
+                handleApplyError(error, interactive: interactive)
             }
         } catch {
             lastApplyError = error.localizedDescription
             logs.app(.error, "apply failed: \(error.localizedDescription)")
-            reportHelperError(error)
+            if interactive {
+                reportHelperError(error)
+            }
         }
     }
 
-    private func handleApplyError(_ error: DaemonError) {
+    private func handleApplyError(_ error: DaemonError, interactive: Bool = true) {
         logs.app(.error, "apply rejected: \(error)")
+        guard interactive else { return }
         switch error {
         case .configInvalid(let output):
             let first = output.split(separator: "\n").first.map(String.init) ?? "unknown error"
@@ -1123,7 +1227,7 @@ final class AppModel {
         }
     }
 
-    private func buildPlanForDiagnostics() -> RuntimePlan? {
+    func buildPlanForDiagnostics() -> RuntimePlan? {
         guard let planSecrets = try? PlanSecrets.load(for: store, from: secrets) else { return nil }
         return RuntimePlanBuilder.build(
             store: store, secrets: planSecrets, bundlePath: bundlePath,

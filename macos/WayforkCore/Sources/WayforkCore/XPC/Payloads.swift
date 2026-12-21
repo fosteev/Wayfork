@@ -533,3 +533,75 @@ public struct ExitStats: Codable, Sendable, Hashable {
         self.lastFailedAt = lastFailedAt
     }
 }
+
+/// Request for narrowly filtered, short-lived connection observations (F25 `doctor`).
+public struct ConnectionObserveRequest: Codable, Sendable, Hashable {
+    public var target: String
+    public var processPath: String?
+    public var network: RuleNetwork?
+    public var since: Date?
+    public var expectedPlanHash: String?
+    public var minGeneration: Int?
+    public var changeId: String?
+
+    public init(
+        target: String,
+        processPath: String? = nil,
+        network: RuleNetwork? = nil,
+        since: Date? = nil,
+        expectedPlanHash: String? = nil,
+        minGeneration: Int? = nil,
+        changeId: String? = nil
+    ) {
+        self.target = target
+        self.processPath = processPath
+        self.network = network
+        self.since = since
+        self.expectedPlanHash = expectedPlanHash
+        self.minGeneration = minGeneration
+        self.changeId = changeId
+    }
+}
+
+/// Single bounded, matched runtime flow observation (never an unfiltered connection dump).
+public struct ObservedFlow: Codable, Sendable, Hashable {
+    public var exitTag: String
+    public var tunnelId: String?
+    public var groupId: String?
+    public var memberTunnelId: String?
+    public var network: String
+    public var ageMs: Int
+    public var planHash: String?
+    public var changeId: String?
+
+    public init(
+        exitTag: String,
+        tunnelId: String? = nil,
+        groupId: String? = nil,
+        memberTunnelId: String? = nil,
+        network: String,
+        ageMs: Int,
+        planHash: String? = nil,
+        changeId: String? = nil
+    ) {
+        self.exitTag = exitTag
+        self.tunnelId = tunnelId
+        self.groupId = groupId
+        self.memberTunnelId = memberTunnelId
+        self.network = network
+        self.ageMs = ageMs
+        self.planHash = planHash
+        self.changeId = changeId
+    }
+}
+
+/// Reply from `WayforkDaemonXPC.observeConnections`.
+public struct ConnectionObserveReply: Codable, Sendable, Hashable {
+    public var observed: ObservedFlow?
+    public var ambiguous: Bool
+
+    public init(observed: ObservedFlow? = nil, ambiguous: Bool = false) {
+        self.observed = observed
+        self.ambiguous = ambiguous
+    }
+}

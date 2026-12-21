@@ -16,6 +16,10 @@ maintainer approval.
 | W2c. UI prototype | `docs/design/prototype/windows.html` — tray flyout + context menu, main window (Dashboard/Tunnels/Rules/General/Logs), first-run, service-missing | approved 2026-08-27 (8 boards, ported from variant-b.html); boards W9–W15 for the F14–F18 wave approved 2026-09-15 (ported from variant-c.html) |
 | W3. Implementation | Milestones WM0–WM15 below | WM0/WM1/WM2 done and pushed, WM2 verified in the VM 2026-08-28; WM3 (Flutter app) in progress — WM3a-WM3f done (WM3a-WM3c VM-verified), full VM run of the UI left |
 
+The phase approvals above predate F25. F25 Features were approved 2026-12-18 and Design
+was approved 2026-12-20 in the [full-control roadmap](roadmap/wayforkctl-full-control.md);
+Implementation (stages 3–12) is in progress.
+
 ## Phase W0 — Decisions
 
 | Topic | Decision | Why |
@@ -94,6 +98,18 @@ preserve routes with split priority lists and paused archives of previously supp
 Schema/export 4 are shared. Dart generator and Go plan validation/routed-ID discovery/
 `explain` must change together; source-list ctl mutation stays macOS-only. The Fluent
 board is prepared and approved at stage 5 before UI implementation. No F24 stage accepted.
+
+**F25. Full control through wayforkctl** — proposed 2026-12-17; features approved 2026-12-18;
+design approved 2026-12-20, as in [F25 on macOS](ROADMAP.md#phase-1--features). Same operation scope and safety rules:
+discover, diagnose, take an authorized action, verify and recover without a checkout or
+GUI. The first Windows scenario enables the disabled office profile used by an existing
+tracker rule, without changing unrelated profiles or rules. Source mutations belong to
+Flutter; existing service `apply`/`stop` are not substitutes. OS consent, protected input
+and MSI repair have explicit human handoffs; missing guide UI is a declared platform gap.
+See the [operation inventory](roadmap/wayforkctl-operations.md) and
+[stage roadmap and approval record](roadmap/wayforkctl-full-control.md), M21 / WM23.
+F21/WM19 approval does not approve F25. **Gate:** features approved 2026-12-18;
+design approved 2026-12-20; implementation in progress.
 
 ### Windows-only notes
 
@@ -724,3 +740,17 @@ line on Windows (a control channel into the Flutter app) are not part of this mi
 
 Current `roadmap-run` route: root gpt-6-astra/high, fresh gpt-6.1-sol/high executor per
 stage with `fork_turns: "none"`. Cross-build/tests do not close the live gate.
+
+### WM23 — Full control through wayforkctl (F25)
+
+Features approved 2026-12-18; Design approved 2026-12-20. The [operation inventory](roadmap/wayforkctl-operations.md)
+and [full-control roadmap](roadmap/wayforkctl-full-control.md) own scope and acceptance;
+the macOS counterpart is [M21](ROADMAP.md#m21--full-control-through-wayforkctl-f25).
+WM19/F21 and F24/WM22 retain their existing acceptance status.
+
+- [x] Stage 1 operation inventory reconciled on both platforms; feature scope approved
+- [x] Stage 2 common contract and platform deltas reviewed; design approved
+- [ ] Stage 6 same-user/session Flutter control and existing service compatibility accepted
+- [ ] Stage 7 guarded tracker workflow and recovery accepted on Windows
+- [ ] Stages 8–11 remaining operations, protected input and recovery coverage accepted
+- [ ] Stage 12 fresh-agent, locked-desktop and failure-recovery acceptance on isolated Windows

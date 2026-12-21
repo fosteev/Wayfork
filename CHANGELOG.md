@@ -6,6 +6,13 @@ All notable changes to Wayfork are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **macOS `wayforkctl`.** Discover commands and their requirements with `help --json`
+  and `capabilities`. Use `doctor` to see why a destination took a particular route.
+  Enable, disable or retry a tunnel from the CLI. Enable and disable support a dry run
+  and automatic rollback. Inspect, confirm or revert a pending change by ID.
+
 ### Fixed
 
 - **Windows tray menu** ([#9](https://github.com/fosteev/Wayfork/pull/9)). Latency

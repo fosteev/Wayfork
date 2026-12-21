@@ -19,6 +19,8 @@ reviewed change to the product.
 | `xray/<variant>/{input.json, sing-box.json, xray-<id>.json}` | XHTTP stage 3: a plan built from `input.json` — the `sing-box.json` with the `socks` outbound to a loopback xray port, and the config of each `xray` process. Swift-only until the Windows twin (stage W): Dart and Go do not enumerate this directory, and `fixtures/singbox/` must not gain XHTTP variants | `XHTTPPlanTests` (golden comparison, plus `xray run -test` and `sing-box check` on the pinned binaries) |
 | `clash/connections.json` | A `GET /connections` sample from sing-box's Clash API | `TrafficTests`, `RuleSetSelectorsTests`, Go traffic tests |
 | `logs/sing-box-1.13.19.log` | Raw stdout lines of the pinned sing-box at `log.level: info` (timestamped, connection ids ANSI-coloured as printed), anonymised from a live run on 2026-09-19: a direct TCP connection, a tunnel TCP connection that times out, one that succeeds with the repeated outbound line, a UDP flow, a refused direct connection, DNS lines. The shapes F19/F20 parse | `FailedConnectionsTests`, `SingBoxLogTests`, Go `failed` tests |
+| `wayforkctl/catalog.json` | F25 machine-readable operation catalog (`FC-001`..`FC-135`) matching `docs/roadmap/wayforkctl-operations.md` and embedded in `ControlCatalogJSON.swift` | `ControlCatalog`, Swift contract tests, future Go CLI parity |
+| `wayforkctl/capabilities/mixed-versions.json` | F25 mixed-version negotiation and refusal vectors (new/old CLI, old/new app, helper mismatch, stale PATH binary, app not running, unsupported write modifiers) | `ControlCapabilities` / AssistantContract tests |
 
 Regenerating the recorded results after an intentional change:
 

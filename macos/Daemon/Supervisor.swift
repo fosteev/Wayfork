@@ -226,6 +226,13 @@ actor Supervisor {
         }
     }
 
+    func observeConnections(_ request: ConnectionObserveRequest) async -> ConnectionObserveReply {
+        guard status.engine.isRunning, await engine.activeEndpoint != nil else {
+            return ConnectionObserveReply(observed: nil, ambiguous: false)
+        }
+        return await sampler.observeConnections(request)
+    }
+
     /// Tunnels the prober measures: routed by the plan, and connected when OpenVPN (F14).
     /// XHTTP tunnels are probed whatever their xray state: the app shows their reachability
     /// only through the probe, so a crash-looping xray must turn into "Not reachable".
@@ -383,6 +390,7 @@ actor Supervisor {
 
         self.plan = plan
         status.planHash = plan.planHash
+        await sampler.setPlan(planHash: plan.planHash, generation: applyGeneration)
         await hub.setStatus(status)
         if let failure {
             return .failure(failure)
@@ -426,6 +434,7 @@ actor Supervisor {
         wipeRunDirectory()
         plan = nil
         status = .stopped
+        await sampler.setPlan(planHash: nil, generation: applyGeneration)
         await hub.setStatus(status)
         hub.post(.info, "stopped")
     }

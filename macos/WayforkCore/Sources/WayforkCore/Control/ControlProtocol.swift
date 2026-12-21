@@ -14,9 +14,42 @@ public enum ControlPaths {
     public static func pending(in directory: URL = StoreRepository.defaultDirectory()) -> URL {
         directory.appendingPathComponent(pendingName)
     }
+
+    public static func effectiveStoreDirectory(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL {
+        if let custom = environment["WAYFORK_STORE_DIR"], !custom.isEmpty {
+            return URL(fileURLWithPath: custom, isDirectory: true)
+        }
+        return StoreRepository.defaultDirectory()
+    }
+
+    public static func effectiveLogDirectory(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL {
+        if let custom = environment["WAYFORK_LOG_DIR"], !custom.isEmpty {
+            return URL(fileURLWithPath: custom, isDirectory: true)
+        }
+        return FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Logs/Wayfork", isDirectory: true)
+    }
+
+    /// Resolves the control socket for `wayforkctl`. When `WAYFORK_CONTROL_SOCKET` is set,
+    /// always uses that path and never falls back to the default live socket.
+    public static func effectiveSocket(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL {
+        if let custom = environment["WAYFORK_CONTROL_SOCKET"], !custom.isEmpty {
+            return URL(fileURLWithPath: custom)
+        }
+        return socket(in: effectiveStoreDirectory(environment: environment))
+    }
 }
 
 public enum ControlMethod: String, Codable, Sendable, CaseIterable {
+    case capabilities
+    case doctor
+    case probe
     case status
     case failed
     case listsList = "lists.list"
@@ -28,6 +61,9 @@ public enum ControlMethod: String, Codable, Sendable, CaseIterable {
     case confirm
     case revert
     case reconnect
+    case tunnelsEnable = "tunnels.enable"
+    case tunnelsDisable = "tunnels.disable"
+    case changesInspect = "changes.inspect"
 }
 
 public struct ControlParams: Codable, Sendable, Hashable {
@@ -44,11 +80,31 @@ public struct ControlParams: Codable, Sendable, Hashable {
     public var dryRun: Bool?
     /// `rules.add` (F23): narrows an app or IP rule to one transport.
     public var network: RuleNetwork?
+    public var cliVersion: String?
+    public var cliPath: String?
+    public var catalogVersion: String?
+    public var limit: Int?
+    public var cursor: String?
+    public var ifState: String?
+    public var wait: String?
+    public var requestId: String?
+    public var offline: Bool?
+    public var target: String?
+    public var process: String?
+    public var afterChange: String?
+    public var host: String?
+    public var changeId: String?
+    public var protocolVersion: Int?
 
     public init(
         pattern: String? = nil, via: String? = nil, level: LogLevel? = nil,
         tunnel: String? = nil, confirmWithin: Int? = nil, dryRun: Bool? = nil,
-        network: RuleNetwork? = nil, list: String? = nil
+        network: RuleNetwork? = nil, list: String? = nil,
+        cliVersion: String? = nil, cliPath: String? = nil, catalogVersion: String? = nil,
+        limit: Int? = nil, cursor: String? = nil, ifState: String? = nil,
+        wait: String? = nil, requestId: String? = nil, offline: Bool? = nil,
+        target: String? = nil, process: String? = nil, afterChange: String? = nil,
+        host: String? = nil, changeId: String? = nil, protocolVersion: Int? = nil
     ) {
         self.list = list
         self.network = network
@@ -58,6 +114,21 @@ public struct ControlParams: Codable, Sendable, Hashable {
         self.tunnel = tunnel
         self.confirmWithin = confirmWithin
         self.dryRun = dryRun
+        self.cliVersion = cliVersion
+        self.cliPath = cliPath
+        self.catalogVersion = catalogVersion
+        self.limit = limit
+        self.cursor = cursor
+        self.ifState = ifState
+        self.wait = wait
+        self.requestId = requestId
+        self.offline = offline
+        self.target = target
+        self.process = process
+        self.afterChange = afterChange
+        self.host = host
+        self.changeId = changeId
+        self.protocolVersion = protocolVersion
     }
 }
 
@@ -99,6 +170,21 @@ public enum ControlDeadline {
             throw ControlError(
                 .badRequest,
                 "confirmWithin must be 0 or \(range.lowerBound)–\(range.upperBound) seconds")
+        }
+        return seconds
+    }
+
+    /// Guarded F25 operations reject `0` and require `10...600` (default `60`).
+    public static func guardedSeconds(_ requested: Int?) throws -> Int {
+        let seconds = requested ?? defaultSeconds
+        if seconds == 0 {
+            throw ControlError(
+                .badRequest, "--confirm-within 0 is not allowed on guarded operations")
+        }
+        guard range.contains(seconds) else {
+            throw ControlError(
+                .badRequest,
+                "confirmWithin must be \(range.lowerBound)–\(range.upperBound) seconds")
         }
         return seconds
     }
@@ -213,27 +299,102 @@ public struct ControlRuleInfo: Codable, Sendable, Hashable {
     }
 }
 
+public enum ControlChangeState: String, Codable, Sendable, Hashable {
+    case accepted
+    case applied
+    case connected
+    case targetVerified = "target_verified"
+    case confirmed
+    case reverted
+    case expired
+    case recoveryFailed = "recovery_failed"
+    case corruptJournal = "corrupt_journal"
+}
+
 /// The change waiting for `confirm` (docs/design/09-wayforkctl.md § Dead-man confirm);
 /// also the content of `control-pending.json`.
 public struct PendingControlChange: Codable, Sendable, Hashable {
     public var edit: StoreEdit
     public var description: String
     public var deadline: Date
+    public var changeId: String?
+    public var requestId: String?
+    public var state: ControlChangeState
+    public var createdAt: Date
+    public var appliedAt: Date?
+    public var resourceId: UUID?
+    public var operation: String?
+    public var expectedPlanHash: String?
+    public var recoveryError: String?
+    public var storeReverted: Bool?
 
-    public init(edit: StoreEdit, description: String, deadline: Date) {
+    private enum CodingKeys: String, CodingKey {
+        case edit, description, deadline, changeId, requestId, state
+        case createdAt, appliedAt, resourceId, operation, expectedPlanHash, recoveryError
+        case storeReverted
+    }
+
+    public init(
+        edit: StoreEdit,
+        description: String,
+        deadline: Date,
+        changeId: String? = nil,
+        requestId: String? = nil,
+        state: ControlChangeState = .accepted,
+        createdAt: Date = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down)),
+        appliedAt: Date? = nil,
+        resourceId: UUID? = nil,
+        operation: String? = nil,
+        expectedPlanHash: String? = nil,
+        recoveryError: String? = nil,
+        storeReverted: Bool? = nil
+    ) {
         self.edit = edit
         self.description = description
         self.deadline = deadline
+        self.changeId = changeId
+        self.requestId = requestId
+        self.state = state
+        self.createdAt = createdAt
+        self.appliedAt = appliedAt
+        self.resourceId = resourceId
+        self.operation = operation
+        self.expectedPlanHash = expectedPlanHash
+        self.recoveryError = recoveryError
+        self.storeReverted = storeReverted
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        edit = try c.decode(StoreEdit.self, forKey: .edit)
+        description = try c.decode(String.self, forKey: .description)
+        deadline = try c.decode(Date.self, forKey: .deadline)
+        changeId = try c.decodeIfPresent(String.self, forKey: .changeId)
+        requestId = try c.decodeIfPresent(String.self, forKey: .requestId)
+        state = try c.decodeIfPresent(ControlChangeState.self, forKey: .state) ?? .applied
+        createdAt =
+            try c.decodeIfPresent(Date.self, forKey: .createdAt)
+            ?? Date(timeIntervalSince1970: 0)
+        appliedAt = try c.decodeIfPresent(Date.self, forKey: .appliedAt)
+        resourceId = try c.decodeIfPresent(UUID.self, forKey: .resourceId)
+        operation = try c.decodeIfPresent(String.self, forKey: .operation)
+        expectedPlanHash = try c.decodeIfPresent(String.self, forKey: .expectedPlanHash)
+        recoveryError = try c.decodeIfPresent(String.self, forKey: .recoveryError)
+        storeReverted = try c.decodeIfPresent(Bool.self, forKey: .storeReverted)
     }
 }
 
 /// What `pending` looks like in replies.
 public struct ControlPendingInfo: Codable, Sendable, Hashable {
+    public var changeId: String?
+    public var state: ControlChangeState?
     public var description: String
     public var deadline: Date
     public var secondsLeft: Int
 
     public init(_ pending: PendingControlChange, now: Date = Date()) {
+        changeId = pending.changeId
+        state = pending.state
         description = pending.description
         deadline = pending.deadline
         secondsLeft = max(0, Int(pending.deadline.timeIntervalSince(now).rounded(.up)))

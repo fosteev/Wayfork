@@ -20,6 +20,9 @@ import Foundation
     func collectDiagnostics(_ reply: @escaping @Sendable (Data) -> Void)
     /// `ProbeRequest` → `ProbeResult`. One on-demand HTTPS delay probe through `exitTag`.
     func probe(_ request: Data, _ reply: @escaping @Sendable (Data) -> Void)
+    /// `ConnectionObserveRequest` → `ConnectionObserveReply`. Bounded, filtered flow check.
+    func observeConnections(
+        _ request: Data, _ reply: @escaping @Sendable (Data?, String?) -> Void)
 }
 
 /// Exported by the app on its connection; the daemon pushes into it.
