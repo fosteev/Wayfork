@@ -6,6 +6,8 @@ All notable changes to Wayfork are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.14.0] — 2026-12-21
+
 ### Added
 
 - **macOS `wayforkctl`.** Discover commands and their requirements with `help --json`
