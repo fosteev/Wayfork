@@ -309,7 +309,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Export…'));
     await pumpUntil(
       tester,
-      () => File(path).existsSync(),
+      () => File(path).existsSync() && File(path).lengthSync() > 0,
       what: 'the export file',
     );
     await tester.pumpAndSettle();

@@ -243,6 +243,7 @@ func TestLatencyProberFallbackStickyAndRecovery(t *testing.T) {
 	endpoint := core.ClashAPIEndpoint{Port: uint16(port), Secret: "s"}
 	clock := &fakeClock{now: time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)}
 	hub := NewHub(t.TempDir(), clock)
+	defer hub.Close()
 	prober := NewLatencyProber(hub, clock)
 	defer prober.Reset()
 	prober.SetTunnelSource(func() []string { return []string{"a"} })
