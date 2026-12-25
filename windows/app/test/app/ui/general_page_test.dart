@@ -132,8 +132,17 @@ void main() {
     await tester.pumpWidget(page(app).widget);
     await tester.pumpAndSettle();
 
-    await tester.ensureVisible(find.text('Custom'));
-    await tester.tap(find.text('Custom'));
+    final dnsCustom = find.descendant(
+      of: find
+          .ancestor(
+            of: find.text('DNS for sites outside tunnels'),
+            matching: find.byType(Row),
+          )
+          .first,
+      matching: find.text('Custom'),
+    );
+    await tester.ensureVisible(dnsCustom);
+    await tester.tap(dnsCustom);
     await tester.pumpAndSettle();
     expect(find.text('Enter at least one resolver address'), findsOneWidget);
 
@@ -156,6 +165,73 @@ void main() {
     await tester.tap(find.text('Same as Windows'));
     await tester.pumpAndSettle();
     expect(app.model.settings.directDNS, const DirectDNSSystem());
+    await tester.pump(const Duration(milliseconds: 100));
+  });
+
+  testWidgets('tunnel check validates, commits, clears, and syncs probeURL', (
+    tester,
+  ) async {
+    final app = await boot(tester);
+    await tester.pumpWidget(page(app).widget);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Cloudflare, with Google as fallback.'), findsOneWidget);
+    final field = controlFor<TextBox>('Tunnel check');
+    expect(tester.widget<TextBox>(field).enabled, isFalse);
+
+    final probeRow = find
+        .ancestor(of: find.text('Tunnel check'), matching: find.byType(Row))
+        .first;
+    final probeCustom = find.descendant(
+      of: probeRow,
+      matching: find.text('Custom'),
+    );
+    final probeDefault = find.descendant(
+      of: probeRow,
+      matching: find.text('Default'),
+    );
+
+    await tester.ensureVisible(probeCustom);
+    await tester.tap(probeCustom);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextBox>(field).enabled, isTrue);
+    expect(app.model.settings.probeURL, isNull);
+    expect(find.text('Cloudflare, with Google as fallback.'), findsNothing);
+
+    await tester.enterText(field, 'http://example.com/204');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.text('Probe URL must start with https://.'), findsOneWidget);
+    expect(app.model.settings.probeURL, isNull);
+
+    await tester.enterText(field, '  HTTPS://Probe.Example/204  ');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.text('Probe URL must start with https://.'), findsNothing);
+    expect(app.model.settings.probeURL, 'https://Probe.Example/204');
+    expect(
+      tester.widget<TextBox>(field).controller?.text,
+      'https://Probe.Example/204',
+    );
+
+    await tester.tap(probeDefault);
+    await tester.pumpAndSettle();
+    expect(app.model.settings.probeURL, isNull);
+    expect(tester.widget<TextBox>(field).enabled, isFalse);
+    expect(find.text('Cloudflare, with Google as fallback.'), findsOneWidget);
+
+    // External update (e.g. Backup Import) syncs radio and text box.
+    await tester.runAsync(
+      () => app.model.updateSettings(
+        (s) => s.copyWith(probeURL: 'https://imported.example/204'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextBox>(field).enabled, isTrue);
+    expect(
+      tester.widget<TextBox>(field).controller?.text,
+      'https://imported.example/204',
+    );
     await tester.pump(const Duration(milliseconds: 100));
   });
 

@@ -325,7 +325,7 @@ public struct TrafficSnapshot: Codable, Sendable, Hashable {
     }
 }
 
-/// What sing-box's `selector` / `urltest` for one group currently points at (F16).
+/// What sing-box's `selector` for one group currently points at (F16).
 public struct GroupState: Codable, Sendable, Hashable {
     /// Tunnel id of the member in use; nil when sing-box named no member (none usable, or
     /// the Clash API did not answer for the group).
@@ -360,11 +360,17 @@ public struct LatencySample: Codable, Sendable, Hashable {
     }
 }
 
-/// Constants shared by the daemon's prober, the `urltest` groups the generator emits (F16)
-/// and the card (docs/design/03-routing.md, "Tunnel latency probe").
+/// Constants shared by the daemon's prober and the card (docs/design/03-routing.md,
+/// "Tunnel latency probe").
 public enum LatencyProbe {
-    /// Small, anycast, no cookies; the same URL sing-box's `urltest` groups use.
+    /// Primary probe URL: small, anycast, no cookies.
     public static let url = "https://cp.cloudflare.com/generate_204"
+    /// Fallback probe URL used only when the primary probe fails in default mode.
+    public static let fallbackURL = "https://www.gstatic.com/generate_204"
+    /// How long a tunnel prefers the fallback endpoint first after the primary failed.
+    public static let fallbackStickyInterval: TimeInterval = 300
+    /// Hysteresis tolerance (ms) for *fastest* group selection.
+    public static let fastestTolerance = 50
     public static let interval: TimeInterval = 10
     public static let timeout: TimeInterval = 5
     /// Timeout for an on-demand host probe from the Rules tester (docs/design/07-rule-testing.md).

@@ -92,6 +92,9 @@ const BlockListRuleSetTag = "block-ads"
 // Probe constants shared with the app's generator (F14, F16).
 const (
 	ProbeURL                    = "https://cp.cloudflare.com/generate_204"
+	ProbeFallbackURL            = "https://www.gstatic.com/generate_204"
+	ProbeFallbackStickySeconds  = 300
+	FastestToleranceMs          = 50
 	ProbeIntervalSeconds        = 10
 	ProbeTimeoutSeconds         = 5
 	OnDemandProbeTimeoutSeconds = 10

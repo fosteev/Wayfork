@@ -86,6 +86,26 @@ func (p SingBoxPlan) GroupOutbounds() map[string]GroupOutbound {
 	return result
 }
 
+// EffectiveGroupPolicies resolves each g-<id> policy from plan.GroupPolicies, falling
+// back to singBox.GroupOutbounds()[id] ("urltest" -> "fastest", "selector" -> "firstLive")
+// for older plans that predate groupPolicies (D5).
+func EffectiveGroupPolicies(plan RuntimePlan) map[string]string {
+	outbounds := plan.SingBox.GroupOutbounds()
+	result := make(map[string]string, len(outbounds))
+	for id, outbound := range outbounds {
+		if policy, ok := plan.GroupPolicies[id]; ok {
+			result[id] = policy
+			continue
+		}
+		if outbound.Policy == "urltest" {
+			result[id] = "fastest"
+		} else {
+			result[id] = "firstLive"
+		}
+	}
+	return result
+}
+
 // LocalProxyInbound is one `mixed` inbound as the service sees it in the config (F17).
 type LocalProxyInbound struct {
 	Tag    string

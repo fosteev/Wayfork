@@ -224,12 +224,14 @@ func (p *SingBoxPlan) UnmarshalJSON(data []byte) error {
 // RuntimePlan is desired service state computed by the app
 // (docs/design/08-windows.md, "IPC").
 type RuntimePlan struct {
-	Version           int              `json:"version"`
-	SingBox           SingBoxPlan      `json:"singBox"`
-	OpenVPN           []OpenVPNRuntime `json:"openVPN"`
-	AutoReconnect     bool             `json:"autoReconnect"`
-	LogLevel          LogLevel         `json:"logLevel"`
-	OverrideSystemDNS bool             `json:"overrideSystemDNS"`
+	Version           int               `json:"version"`
+	SingBox           SingBoxPlan       `json:"singBox"`
+	OpenVPN           []OpenVPNRuntime  `json:"openVPN"`
+	AutoReconnect     bool              `json:"autoReconnect"`
+	LogLevel          LogLevel          `json:"logLevel"`
+	OverrideSystemDNS bool              `json:"overrideSystemDNS"`
+	ProbeURL          string            `json:"probeURL,omitempty"`
+	GroupPolicies     map[string]string `json:"groupPolicies,omitempty"`
 }
 
 const (
@@ -243,25 +245,34 @@ const (
 
 // MarshalJSON emits a complete plan with sorted keys and non-null collections.
 func (p RuntimePlan) MarshalJSON() ([]byte, error) {
-	return MarshalWire(map[string]any{
+	object := map[string]any{
 		"autoReconnect":     p.AutoReconnect,
 		"logLevel":          p.LogLevel,
 		"openVPN":           nonNilSlice(p.OpenVPN),
 		"overrideSystemDNS": p.OverrideSystemDNS,
 		"singBox":           p.SingBox,
 		"version":           p.Version,
-	})
+	}
+	if len(p.GroupPolicies) > 0 {
+		object["groupPolicies"] = p.GroupPolicies
+	}
+	if p.ProbeURL != "" {
+		object["probeURL"] = p.ProbeURL
+	}
+	return MarshalWire(object)
 }
 
 // UnmarshalJSON strictly decodes a plan while defaulting fields added after version 1.
 func (p *RuntimePlan) UnmarshalJSON(data []byte) error {
 	var wire struct {
-		AutoReconnect     *bool             `json:"autoReconnect"`
-		LogLevel          *LogLevel         `json:"logLevel"`
-		OpenVPN           *[]OpenVPNRuntime `json:"openVPN"`
-		OverrideSystemDNS *bool             `json:"overrideSystemDNS"`
-		SingBox           *SingBoxPlan      `json:"singBox"`
-		Version           *int              `json:"version"`
+		AutoReconnect     *bool              `json:"autoReconnect"`
+		GroupPolicies     *map[string]string `json:"groupPolicies"`
+		LogLevel          *LogLevel          `json:"logLevel"`
+		OpenVPN           *[]OpenVPNRuntime  `json:"openVPN"`
+		OverrideSystemDNS *bool              `json:"overrideSystemDNS"`
+		ProbeURL          *string            `json:"probeURL"`
+		SingBox           *SingBoxPlan       `json:"singBox"`
+		Version           *int               `json:"version"`
 	}
 	if err := decodeRequiredObject(data, "runtime plan", &wire); err != nil {
 		return err
@@ -281,6 +292,14 @@ func (p *RuntimePlan) UnmarshalJSON(data []byte) error {
 	if wire.OverrideSystemDNS != nil {
 		overrideSystemDNS = *wire.OverrideSystemDNS
 	}
+	probeURL := ""
+	if wire.ProbeURL != nil {
+		probeURL = *wire.ProbeURL
+	}
+	var groupPolicies map[string]string
+	if wire.GroupPolicies != nil {
+		groupPolicies = *wire.GroupPolicies
+	}
 	*p = RuntimePlan{
 		Version:           *wire.Version,
 		SingBox:           *wire.SingBox,
@@ -288,6 +307,8 @@ func (p *RuntimePlan) UnmarshalJSON(data []byte) error {
 		AutoReconnect:     autoReconnect,
 		LogLevel:          logLevel,
 		OverrideSystemDNS: overrideSystemDNS,
+		ProbeURL:          probeURL,
+		GroupPolicies:     groupPolicies,
 	}
 	return nil
 }
@@ -307,6 +328,19 @@ func (p RuntimePlan) PlanHash() string {
 		parts = append(parts, runtime.ID+"="+runtime.ConfigHash)
 	}
 	parts = append(parts, fmt.Sprintf("overrideSystemDNS=%t", p.OverrideSystemDNS))
+	if p.ProbeURL != "" {
+		parts = append(parts, "probeURL="+p.ProbeURL)
+	}
+	if len(p.GroupPolicies) > 0 {
+		ids := make([]string, 0, len(p.GroupPolicies))
+		for id := range p.GroupPolicies {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			parts = append(parts, "groupPolicy-"+id+"="+p.GroupPolicies[id])
+		}
+	}
 	return SHA256Hex(strings.Join(parts, "\n"))
 }
 

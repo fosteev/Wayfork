@@ -187,13 +187,19 @@ public enum RuntimePlanBuilder {
                 systemDNSServers: systemDNSServers,
                 networkResolvers: networkResolvers,
                 blockListPath: blockListAvailable ? blockListPath(bundlePath: bundlePath) : nil))
+        let groupPolicies = Dictionary(
+            uniqueKeysWithValues: generated.routedGroups.map {
+                ($0.id.uuidString.lowercased(), $0.policy)
+            })
         let plan = RuntimePlan(
             singBox: SingBoxPlan(config: generated.config, ruleSets: generated.ruleSets),
             openVPN: openVPN,
             xray: xray,
             autoReconnect: store.settings.autoReconnect,
             logLevel: store.settings.logLevel,
-            overrideSystemDNS: store.settings.overrideSystemDNS)
+            overrideSystemDNS: store.settings.overrideSystemDNS,
+            probeURL: store.settings.probeURL,
+            groupPolicies: groupPolicies)
         return RuntimePlanBuildResult(
             plan: plan, warnings: warnings, routedTunnels: generated.routedTunnels)
     }

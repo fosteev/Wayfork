@@ -7,8 +7,8 @@ import 'package:wayfork/core/support/uuid.dart';
 
 /// How a group picks the member that carries its traffic (F16).
 enum GroupPolicy {
-  /// sing-box `urltest`: the member with the lowest probe latency, with
-  /// hysteresis.
+  /// A `selector` the service points at the member with the lowest probe
+  /// latency, with hysteresis.
   fastest('fastest'),
 
   /// A `selector` the service points at the first member whose probe passes.

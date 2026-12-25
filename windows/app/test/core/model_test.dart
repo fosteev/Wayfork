@@ -354,4 +354,37 @@ void main() {
         '${JsonText.render({...document, 'store': store.toJson()})}\n';
     expect(rendered, source);
   });
+
+  test(
+    'settings probeURL omits null, clears via copyWith, and round-trips',
+    () {
+      const defaults = Settings();
+      expect(defaults.probeURL, isNull);
+      expect(defaults.toJson().containsKey('probeURL'), isFalse);
+      expect(Settings.fromJson(defaults.toJson()).probeURL, isNull);
+
+      final custom = defaults.copyWith(probeURL: 'https://probe.example/204');
+      expect(custom.toJson()['probeURL'], 'https://probe.example/204');
+      expect(Settings.fromJson(custom.toJson()), custom);
+      expect(custom, isNot(defaults));
+      expect(custom.hashCode, isNot(defaults.hashCode));
+
+      final cleared = custom.copyWith(clearProbeURL: true);
+      expect(cleared.probeURL, isNull);
+      expect(cleared, defaults);
+
+      final document = ExportDocument(
+        exportedAt: Fixtures.date,
+        includesSecrets: false,
+        tunnels: const [],
+        rules: const [],
+        lists: const [],
+        settings: custom,
+      );
+      expect(
+        ExportDocument.decode(document.encode()).settings.probeURL,
+        'https://probe.example/204',
+      );
+    },
+  );
 }

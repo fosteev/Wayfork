@@ -340,12 +340,35 @@ and VLESS alike. Interface counters would only cover OpenVPN, so one mechanism s
 runs and the Clash API is up:
 
 - Every 10 s, for every tunnel that is connected (OpenVPN: management state `CONNECTED`;
-  proxy kinds and WireGuard: whenever the engine runs), one `GET
-  /proxies/t-<id>/delay?url=<probe URL>&timeout=5000` in sequence, so N tunnels cost N
-  small requests per round and never run in parallel with each other. sing-box performs
+  proxy kinds and WireGuard: whenever the engine runs), one
+  `GET /proxies/t-<id>/delay?url=<probe URL>&timeout=5000` in sequence, so N tunnels cost
+  N small requests per round and never run in parallel with each other. sing-box performs
   the HTTP request through the outbound and answers `{"delay": ms}`; an HTTP error or a
-  timeout is a failed probe. Probe URL and interval are constants shared with the
-  generator (03-routing.md § Tunnel latency probe).
+  timeout is a failed probe. Shared constants: primary
+  `https://cp.cloudflare.com/generate_204`, fallback
+  `https://www.gstatic.com/generate_204`, fallback sticky TTL `300` s (5 min), fastest
+  hysteresis tolerance `50` ms, interval `10` s, timeout `5` s, history length `12`,
+  failure threshold `3` (03-routing.md § Tunnel latency probe).
+- **Endpoint selection and sticky fallback**:
+  - In **custom mode** (`plan.probeURL != nil`), attempt order is `[customURL]` only —
+    no hidden fallback and no sticky state.
+  - In **default mode** (`plan.probeURL == nil`), each tunnel keeps `preferFallbackUntil:
+    Date?`. If `preferFallbackUntil > now`, attempt order is `[.fallback, .primary]`,
+    otherwise `[.primary, .fallback]`. The prober tries the first URL and, on failure,
+    immediately tries the second in the same round.
+  - If `.fallback` succeeds after `.primary` fails, `preferFallbackUntil` is set to
+    `now + 300s` with a one-time `info` log (`probe: t-<id> primary failed, using
+    fallback`).
+  - If `.primary` succeeds while sticky was active or just expired, `preferFallbackUntil`
+    is cleared with an `info` log (`probe: t-<id> primary reachable again`).
+  - If both fail, a failure (`nil`) is recorded and `preferFallbackUntil` is cleared so
+    recovery tries `.primary` first.
+  - Sticky state is cleared on `Reset`, `Retain` drop, `ResetStreak` / `Retry`, and any
+    `probeURL` change.
+- **Live `probeURL` update**: `Supervisor.performApply` pushes `plan.probeURL` to the
+  prober even when `actions.singBox == .none` (no sing-box restart). When the value
+  changes on a running prober, sticky states and failure streaks are reset and an
+  immediate fresh round is kicked. The `LatencySample` wire format is unchanged.
 - Per tunnel the prober keeps the last 12 results, the current failure streak and the
   time of the last success. **Unreachable** = 3 failures in a row (30 s); it clears on the
   first success. The tunnel is not restarted and nothing is logged above `info` except one
@@ -353,11 +376,12 @@ runs and the Clash API is up:
   recovers.
 - The results ride in the traffic snapshot (`latency`, once a second like the rates; the
   prober only updates its map, the sampler copies it), so the app has one subscription
-  and one staleness rule. Reconnect / Retry from the card resets the streak so the state
-  is re-evaluated at once rather than after three more rounds.
+  and one staleness rule. Reconnect / Retry from the card resets both the failure streak
+  and the sticky fallback state so the tunnel is re-evaluated at once rather than after
+  three more rounds.
 - A round is skipped while an `apply` or `stop` is in flight. A sing-box restart keeps
   existing tunnel histories (dropping tunnels that left the plan), immediately probes only
-  tunnels without a sample yet, re-applies *first live* selectors, and resumes the regular
+  tunnels without a sample yet, re-applies group selectors, and resumes the regular
   interval; only Turn Off (`reset`) clears every history.
 - **On-demand Probe** (07-rule-testing.md, implemented on macOS XPC and Windows named-pipe
   IPC): `probe(ProbeRequest(host, exitTag)) → ProbeResult` runs one
@@ -369,8 +393,10 @@ runs and the Clash API is up:
   `/proxies` too). The daemon refuses hosts that are not concrete hostnames, rejects
   inactive/unknown exit tags, rate-limits the call to one in flight, and logs only at
   `debug` without the host.
-- **Privacy**: the probe target is a fixed constant; the on-demand probe sends the host
-  the user typed into the tester and nothing else.
+- **Privacy**: in default mode the probe contacts only Cloudflare (with Google as
+  fallback when Cloudflare fails); when a custom probe URL is configured, only that URL
+  is probed with no hidden fallback. The on-demand probe sends the host the user typed
+  into the tester and nothing else.
 
 ## Recent hosts (F15)
 
@@ -396,16 +422,30 @@ list of names, not a connection view.
 
 ## Group selection (F16)
 
-- After every probe round, for each *first live* group: the first member (in the group's
-  order) whose latest probe succeeded is the wanted member; if the `selector` currently
-  points elsewhere (`GET /proxies/g-<id>` → `now`), `PUT /proxies/g-<id>` with
-  `{"name": "t-<member>"}`. With no member passing, the selector is left where it is —
-  the connections fail and the card says so.
+- After every probe round, for every routed group sorted by `id` (policy resolved via
+  `plan.effectiveGroupPolicies`, falling back to `singBox.groupOutbounds` where
+  `urltest` → `fastest` and `selector` → `firstLive` for older plans):
+  - **First live**: picks the first member (in the group's order) whose latest probe
+    succeeded, regardless of whether primary or fallback answered.
+  - **Fastest**: considers members with a successful latency in the current round (or
+    latest sample for members skipped in an `onlyMissing` startup round). In default mode,
+    if live members succeeded on **mixed** endpoints (some `.primary`, some `.fallback`),
+    each `.primary`-measured live member is re-probed once against `.fallback` for
+    comparison only (without mutating its `LatencyTracker` history or streak), using
+    `alignedFallbackMs ?? roundMs` so comparable members are ranked against `.fallback`
+    and no live member is dropped if it only reaches `.primary`. The prober picks the
+    live member with the lowest latency (ties broken by member order), keeping `current`
+    if it is live and `latencies[current] - latencies[best] <= 50` ms.
+  - Before choosing, the prober reads `now` from `GET /proxies/g-<id>`; it calls
+    `PUT /proxies/g-<id>` with `{"name": "t-<wanted>"}` only when `wantedTag != current`,
+    logging `group: g-<id> now via t-<wanted> (was <current>)`. With no member passing,
+    the selector is left where it is — the connections fail and the card says so.
 - For every group (both policies) the sampler reads `now` from `GET /proxies/g-<id>` once a
   second and forwards it as `GroupState.activeMember`; the app draws `✓ in use` and takes
   the group's latency from that member's sample.
 - The accumulator attributes a connection whose `chains` contain `g-<id>` to the group,
-  not to the member (03-routing.md § Tunnel groups).
+  not to the member (03-routing.md § Tunnel groups). `FailedConnections` log parsing
+  accepts both `outbound/selector[g-...]` and legacy `outbound/urltest[g-...]`.
 
 ## Local proxy ports (F17)
 

@@ -8,6 +8,7 @@ import 'package:wayfork/core/model/rule.dart';
 import 'package:wayfork/core/model/settings.dart';
 import 'package:wayfork/core/model/store.dart';
 import 'package:wayfork/core/model/tunnel.dart';
+import 'package:wayfork/core/model/tunnel_group.dart';
 import 'package:wayfork/core/plan/host_resolver.dart';
 import 'package:wayfork/core/platform.dart';
 import 'package:wayfork/core/singbox/sing_box_config_generator.dart';
@@ -605,6 +606,50 @@ void main() {
     expect(outer.subtracting(IPv4Prefix.parse('11.0.0.0/8')!), [outer]);
     expect(IPv4Prefix.parse('300.0.0.0/8'), isNull);
     expect(IPv4Prefix.parse('10.0.0.0/33'), isNull);
+  });
+
+  test('fastest and firstLive groups both emit selector outbounds', () {
+    final fastest = TunnelGroup(
+      id: '00000000-0000-4000-8000-000000000010',
+      name: 'Fast',
+      members: const [Fixtures.workID, Fixtures.homeID],
+      policy: GroupPolicy.fastest,
+      createdAt: Fixtures.date,
+    );
+    final firstLive = TunnelGroup(
+      id: '00000000-0000-4000-8000-000000000011',
+      name: 'Fallback',
+      members: const [Fixtures.homeID, Fixtures.workID],
+      policy: GroupPolicy.firstLive,
+      createdAt: Fixtures.date,
+    );
+    final store = Fixtures.store().copyWith(groups: [fastest, firstLive]);
+    final outbounds = _objects(
+      _json(SingBoxConfigGenerator.generate(_input(store)).config)['outbounds'],
+    );
+    expect(outbounds.where((o) => o['type'] == 'urltest'), isEmpty);
+
+    final fastOut = outbounds.singleWhere(
+      (o) => o['tag'] == fastest.outboundTag,
+    );
+    expect(fastOut, {
+      'type': 'selector',
+      'tag': fastest.outboundTag,
+      'outbounds': [Fixtures.work.outboundTag, Fixtures.home.outboundTag],
+      'default': Fixtures.work.outboundTag,
+      'interrupt_exist_connections': false,
+    });
+
+    final liveOut = outbounds.singleWhere(
+      (o) => o['tag'] == firstLive.outboundTag,
+    );
+    expect(liveOut, {
+      'type': 'selector',
+      'tag': firstLive.outboundTag,
+      'outbounds': [Fixtures.home.outboundTag, Fixtures.work.outboundTag],
+      'default': Fixtures.home.outboundTag,
+      'interrupt_exist_connections': false,
+    });
   });
 
   test('OpenVPN servers always go Direct by name and address', () async {

@@ -96,3 +96,121 @@ import WayforkCore
     // A member without a sample yet is not live; nothing passing leaves the selector alone.
     #expect(GroupSelection.wantedMember(order: ["a", "x"], samples: samples) == nil)
 }
+
+@Test func fastestGroupSelectionUsesLatencyOrderAndTolerance() {
+    // Picks lowest latency.
+    #expect(
+        GroupSelection.wantedFastestMember(
+            order: ["a", "b", "c"], latencies: ["a": 120, "b": 40, "c": 90], current: nil)
+            == "b")
+    // Ties broken by member order.
+    #expect(
+        GroupSelection.wantedFastestMember(
+            order: ["a", "b", "c"], latencies: ["a": 50, "b": 50, "c": 80], current: nil)
+            == "a")
+    // Hysteresis keeps current at exact tolerance boundary (50 ms).
+    #expect(
+        GroupSelection.wantedFastestMember(
+            order: ["a", "b"], latencies: ["a": 40, "b": 90], current: "b", tolerance: 50)
+            == "b")
+    // Switches when faster member beats current by more than tolerance.
+    #expect(
+        GroupSelection.wantedFastestMember(
+            order: ["a", "b"], latencies: ["a": 39, "b": 90], current: "b", tolerance: 50)
+            == "a")
+    // Dead current or current removed from order switches immediately.
+    #expect(
+        GroupSelection.wantedFastestMember(
+            order: ["a", "b"], latencies: ["a": 120], current: "b", tolerance: 50)
+            == "a")
+    #expect(
+        GroupSelection.wantedFastestMember(
+            order: ["a", "b"], latencies: ["a": 120, "gone": 100], current: "gone", tolerance: 50)
+            == "a")
+    // No live members leaves selector alone.
+    #expect(
+        GroupSelection.wantedFastestMember(
+            order: ["a", "b"], latencies: [:], current: "a")
+            == nil)
+}
+
+@Test func probeFallbackTrackerFollowsStickyAndRecoveryRules() {
+    var fallback = ProbeFallbackTracker()
+    let t0 = Date(timeIntervalSince1970: 1_000_000)
+
+    // Custom mode never falls back or uses sticky state.
+    #expect(
+        fallback.attemptOrder(for: "t1", customURL: "https://custom.example/204", at: t0)
+            == ["https://custom.example/204"])
+    #expect(fallback.endpointOrder(for: "t1", at: t0) == [.primary, .fallback])
+
+    // Primary succeeds: stays primary-first, records lastEndpoint, no transition.
+    #expect(
+        fallback.record(tunnel: "t1", succeededWith: .primary, primaryFailed: false, at: t0)
+            == nil)
+    #expect(fallback.lastEndpoint["t1"] == .primary)
+    #expect(fallback.preferFallbackUntil["t1"] == nil)
+
+    // Primary fails, fallback succeeds: sticky for 300s, one-time transition.
+    let t1 = t0.addingTimeInterval(10)
+    #expect(
+        fallback.record(tunnel: "t1", succeededWith: .fallback, primaryFailed: true, at: t1)
+            == .switchedToFallback(tunnel: "t1"))
+    #expect(fallback.lastEndpoint["t1"] == .fallback)
+    #expect(
+        fallback.preferFallbackUntil["t1"]
+            == t1.addingTimeInterval(LatencyProbe.fallbackStickyInterval))
+
+    // While sticky is active, order flips to [fallback, primary]; fallback success does not
+    // repeat transition or extend expiry.
+    let t2 = t1.addingTimeInterval(100)
+    #expect(fallback.endpointOrder(for: "t1", at: t2) == [.fallback, .primary])
+    #expect(
+        fallback.record(tunnel: "t1", succeededWith: .fallback, primaryFailed: false, at: t2)
+            == nil)
+    #expect(
+        fallback.preferFallbackUntil["t1"]
+            == t1.addingTimeInterval(LatencyProbe.fallbackStickyInterval))
+
+    // Sticky expires at exact TTL boundary: order reverts to [primary, fallback].
+    let expired = t1.addingTimeInterval(LatencyProbe.fallbackStickyInterval)
+    #expect(fallback.endpointOrder(for: "t1", at: expired) == [.primary, .fallback])
+    // Primary succeeds after expiry: clears sticky and reports return once.
+    #expect(
+        fallback.record(tunnel: "t1", succeededWith: .primary, primaryFailed: false, at: expired)
+            == .returnedToPrimary(tunnel: "t1"))
+    #expect(fallback.preferFallbackUntil["t1"] == nil)
+    #expect(fallback.lastEndpoint["t1"] == .primary)
+    #expect(
+        fallback.record(tunnel: "t1", succeededWith: .primary, primaryFailed: false, at: expired)
+            == nil)
+
+    // Both fail clears sticky and lastEndpoint so recovery tries primary first.
+    let t3 = expired.addingTimeInterval(10)
+    #expect(
+        fallback.record(tunnel: "t1", succeededWith: .fallback, primaryFailed: true, at: t3)
+            == .switchedToFallback(tunnel: "t1"))
+    #expect(
+        fallback.record(
+            tunnel: "t1", succeededWith: nil, primaryFailed: true, at: t3.addingTimeInterval(10))
+            == nil)
+    #expect(fallback.preferFallbackUntil["t1"] == nil)
+    #expect(fallback.lastEndpoint["t1"] == nil)
+    #expect(
+        fallback.endpointOrder(for: "t1", at: t3.addingTimeInterval(20)) == [.primary, .fallback])
+
+    // LatencyTracker resetStreak / retain / clear clear sticky fallback state too.
+    var tracker = LatencyTracker()
+    tracker.recordFallback(tunnel: "a", succeededWith: .fallback, primaryFailed: true, at: t0)
+    tracker.recordFallback(tunnel: "b", succeededWith: .fallback, primaryFailed: true, at: t0)
+    tracker.resetStreak(tunnel: "a")
+    #expect(tracker.fallback.preferFallbackUntil["a"] == nil)
+    #expect(tracker.fallback.lastEndpoint["a"] == nil)
+    #expect(tracker.fallback.preferFallbackUntil["b"] != nil)
+    tracker.retain(tunnels: ["c"])
+    #expect(tracker.fallback.preferFallbackUntil.isEmpty)
+    tracker.recordFallback(tunnel: "c", succeededWith: .fallback, primaryFailed: true, at: t0)
+    tracker.clear()
+    #expect(tracker.fallback.preferFallbackUntil.isEmpty)
+    #expect(tracker.fallback.lastEndpoint.isEmpty)
+}

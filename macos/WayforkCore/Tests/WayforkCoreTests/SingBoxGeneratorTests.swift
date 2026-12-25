@@ -1111,3 +1111,44 @@ private func orderedListVariants() -> [(String, SingBoxConfigGenerator.Input)] {
         ("f24-follow-tunnel", input(store, blockList: true)),
     ]
 }
+
+@Test func fastestGroupEmitsSelectorAndBuilderPopulatesPlanProbeFields() throws {
+    let fastGroupID = UUID(uuidString: "00000000-0000-4000-8000-000000000051")!
+    let liveGroupID = UUID(uuidString: "00000000-0000-4000-8000-000000000052")!
+    let disabledGroupID = UUID(uuidString: "00000000-0000-4000-8000-000000000053")!
+    var store = twoTunnelStore()
+    store.groups = [
+        TunnelGroup(
+            id: fastGroupID, name: "Fast", members: [Fixtures.workID, Fixtures.homeID],
+            policy: .fastest, createdAt: Fixtures.date),
+        TunnelGroup(
+            id: liveGroupID, name: "Live", members: [Fixtures.homeID, Fixtures.workID],
+            policy: .firstLive, createdAt: Fixtures.date),
+        TunnelGroup(
+            id: disabledGroupID, name: "Off", isEnabled: false,
+            members: [Fixtures.workID, Fixtures.homeID], policy: .fastest, createdAt: Fixtures.date),
+    ]
+    store.settings.probeURL = "https://probe.example/generate_204"
+    let secrets = PlanSecrets(
+        vlessUUIDs: [Fixtures.homeID: homeUUID],
+        openVPNConfigs: [Fixtures.workID: "client\nremote vpn.example.org 1194\n"])
+    let result = RuntimePlanBuilder.build(store: store, secrets: secrets, bundlePath: bundlePath)
+
+    let config = try json(result.plan.singBox.config)
+    let outbounds = try #require(config["outbounds"] as? [[String: Any]])
+    let fast = try #require(
+        outbounds.first { $0["tag"] as? String == "g-\(fastGroupID.uuidString.lowercased())" })
+    #expect(fast["type"] as? String == "selector")
+    #expect(fast["default"] as? String == Fixtures.work.outboundTag)
+    #expect(fast["interrupt_exist_connections"] as? Bool == false)
+    #expect(fast["url"] == nil)
+    #expect(fast["interval"] == nil)
+
+    #expect(result.plan.probeURL == "https://probe.example/generate_204")
+    #expect(
+        result.plan.groupPolicies == [
+            fastGroupID.uuidString.lowercased(): .fastest,
+            liveGroupID.uuidString.lowercased(): .firstLive,
+        ])
+    #expect(result.plan.effectiveGroupPolicies == result.plan.groupPolicies)
+}

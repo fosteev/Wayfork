@@ -7,6 +7,10 @@ struct GeneralSettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var customDNS = ""
     @State private var dnsError: String?
+    @State private var useCustomProbeURL = false
+    @State private var customProbeURL = ""
+    @State private var probeURLError: String?
+    @FocusState private var probeURLFocused: Bool
     @State private var retentionDays = 7
     @State private var exportSheet = false
     @State private var diagnosticsSheet = false
@@ -26,6 +30,32 @@ struct GeneralSettingsView: View {
                     Toggle(
                         "Notify me when a tunnel stops working",
                         isOn: setting(\.notifyOnTunnelFailure))
+                    Picker("Tunnel check", selection: probeMode) {
+                        Text("Default").tag(0)
+                        Text("Custom").tag(1)
+                    }
+                    .pickerStyle(.radioGroup)
+                    .horizontalRadioGroupLayout()
+                    if !useCustomProbeURL {
+                        Text("Cloudflare, with Google as fallback.")
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                    if useCustomProbeURL {
+                        LabeledContent("URL") {
+                            VStack(alignment: .trailing, spacing: 2) {
+                                TextField("https://example.com/generate_204", text: $customProbeURL)
+                                    .textFieldStyle(.roundedBorder)
+                                    .frame(width: 260)
+                                    .focused($probeURLFocused)
+                                    .onSubmit(commitProbeURL)
+                                    .invalidOutline(probeURLError != nil)
+                                if let probeURLError {
+                                    Text(probeURLError).font(.system(size: 11))
+                                        .foregroundStyle(.red)
+                                }
+                            }
+                        }
+                    }
                 }
                 Section("DNS") {
                     Toggle(
@@ -126,7 +156,16 @@ struct GeneralSettingsView: View {
             if case .custom(let servers) = model.settings.directDNS {
                 customDNS = servers.joined(separator: ", ")
             }
+            syncProbeURL(from: model.settings.probeURL)
             model.refreshHelperState()
+        }
+        .onChange(of: model.settings.probeURL) { _, newValue in
+            syncProbeURL(from: newValue)
+        }
+        .onChange(of: probeURLFocused) { wasFocused, isFocused in
+            if wasFocused && !isFocused && useCustomProbeURL {
+                commitProbeURL()
+            }
         }
         .sheet(isPresented: $exportSheet) { ExportSheet() }
         .sheet(isPresented: $diagnosticsSheet) { DiagnosticsSheet() }
@@ -178,6 +217,46 @@ struct GeneralSettingsView: View {
         let openVPN = info.openVPNVersion.isEmpty ? "OpenVPN ?" : "OpenVPN \(info.openVPNVersion)"
         let xray = (info.xrayVersion ?? "").isEmpty ? "Xray ?" : "Xray \(info.xrayVersion ?? "")"
         return "\(singBox) · \(openVPN) · \(xray)"
+    }
+
+    private var probeMode: Binding<Int> {
+        Binding(
+            get: { useCustomProbeURL ? 1 : 0 },
+            set: { mode in
+                if mode == 0 {
+                    useCustomProbeURL = false
+                    probeURLError = nil
+                    if model.settings.probeURL != nil {
+                        model.updateSettings { $0.probeURL = nil }
+                    }
+                } else {
+                    useCustomProbeURL = true
+                }
+            })
+    }
+
+    private func syncProbeURL(from value: String?) {
+        if let value {
+            useCustomProbeURL = true
+            customProbeURL = value
+        } else {
+            useCustomProbeURL = false
+            customProbeURL = ""
+        }
+        probeURLError = nil
+    }
+
+    private func commitProbeURL() {
+        switch ProbeURLValidation.validate(customProbeURL) {
+        case .success(let normalized):
+            customProbeURL = normalized
+            probeURLError = nil
+            if model.settings.probeURL != normalized {
+                model.updateSettings { $0.probeURL = normalized }
+            }
+        case .failure(let error):
+            probeURLError = error.description
+        }
     }
 
     private var dnsMode: Binding<Int> {

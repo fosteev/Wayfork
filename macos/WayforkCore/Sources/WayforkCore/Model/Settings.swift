@@ -75,6 +75,8 @@ public struct Settings: Codable, Sendable, Hashable {
     public var logRetentionDays: Int
     /// F18: block ads and trackers, with the sites the list gets wrong.
     public var blockList: BlockListSettings
+    /// Optional custom HTTPS probe URL; nil uses Cloudflare primary + Google fallback.
+    public var probeURL: String?
 
     public init(
         launchAtLogin: Bool = false,
@@ -85,7 +87,8 @@ public struct Settings: Codable, Sendable, Hashable {
         overrideSystemDNS: Bool = true,
         logLevel: LogLevel = .info,
         logRetentionDays: Int = 7,
-        blockList: BlockListSettings = .off
+        blockList: BlockListSettings = .off,
+        probeURL: String? = nil
     ) {
         self.launchAtLogin = launchAtLogin
         self.connectOnLaunch = connectOnLaunch
@@ -96,15 +99,16 @@ public struct Settings: Codable, Sendable, Hashable {
         self.logLevel = logLevel
         self.logRetentionDays = logRetentionDays
         self.blockList = blockList
+        self.probeURL = probeURL
     }
 
     private enum CodingKeys: String, CodingKey {
         case launchAtLogin, connectOnLaunch, autoReconnect, notifyOnTunnelFailure
-        case directDNS, overrideSystemDNS, logLevel, logRetentionDays, blockList
+        case directDNS, overrideSystemDNS, logLevel, logRetentionDays, blockList, probeURL
     }
 
-    /// `blockList` is written only when it differs from the default, so a store (and every
-    /// golden `input.json`) without it is byte-identical to one written before F18.
+    /// `blockList` and `probeURL` are written only when they differ from their defaults, so
+    /// a store (and every golden `input.json`) without them stays byte-identical.
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(launchAtLogin, forKey: .launchAtLogin)
@@ -116,6 +120,7 @@ public struct Settings: Codable, Sendable, Hashable {
         try c.encode(logLevel, forKey: .logLevel)
         try c.encode(logRetentionDays, forKey: .logRetentionDays)
         if blockList != .off { try c.encode(blockList, forKey: .blockList) }
+        if let probeURL { try c.encode(probeURL, forKey: .probeURL) }
     }
 
     public init(from decoder: Decoder) throws {
@@ -138,5 +143,6 @@ public struct Settings: Codable, Sendable, Hashable {
         logRetentionDays =
             try c.decodeIfPresent(Int.self, forKey: .logRetentionDays) ?? defaults.logRetentionDays
         blockList = try c.decodeIfPresent(BlockListSettings.self, forKey: .blockList) ?? .off
+        probeURL = try c.decodeIfPresent(String.self, forKey: .probeURL)
     }
 }

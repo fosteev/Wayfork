@@ -77,7 +77,11 @@ imperative — with two field changes: `OpenVPNRuntime.interface` carries the **
 (`"Wayfork-1"`), not a `utun` unit, and the plan gains `overrideSystemDNS: bool` (already on
 macOS) whose Windows mechanism is NRPT (see Resolver override); `DaemonInfo.bundlePath`
 becomes `installPath` (`%ProgramFiles%\Wayfork`) and `buildID` carries the service
-executable's Authenticode hash. The reconcile algorithm
+executable's Authenticode hash. Two backward-compatible optional fields also ride on
+`RuntimePlan`: `probeURL` (omitted when empty; custom HTTPS probe URL) and `groupPolicies`
+(`map[string]string` of `"fastest"` / `"firstLive"`, omitted when empty). Neither affects
+`singBox.configHash`, so changing them updates the prober live without restarting sing-box;
+both are folded into `planHash` only when non-empty. The reconcile algorithm
 (diff OpenVPN by `id`+`configHash`+verb; sing-box by `configHash` / rule-set contents;
 concurrent start) is unchanged. As on macOS, `bind_interface` is resolved lazily at dial
 time — confirmed on Windows: with the adapter present but no route, the dial fails
@@ -470,7 +474,9 @@ against `fixtures/` from `test/core/`. The deltas from the Swift core, all delib
   on Windows only (WM3); the tests use a fake protector.
 - **IPC types.** `RuntimePlan`, `RuntimeStatus` and the other payloads keep the Swift
   `Codable` wire form (`{"case":{…}}` for enums with payloads, `{"case":{}}` without) so the Go
-  service implements one contract; `DaemonInfo.installPath` replaces `bundlePath`.
+  service implements one contract; `DaemonInfo.installPath` replaces `bundlePath`. Optional
+  `probeURL` and `groupPolicies` are omitted when empty so existing `planHash` pins stay
+  unchanged for plans without them.
 - **Host resolution.** `HostResolver.resolveIPv4` drops answers inside the fake-IP range
   (`198.18.0.0/15`): a lookup made while Wayfork is already On may get sing-box's fake answer
   for a server name that is not yet in the config, which must not end up in the direct
@@ -1024,7 +1030,9 @@ WM3e — the remaining three pages (boards 5-7 of the prototype), no new depende
   query is a read), so the only losses are SYSTEM and protected processes — nothing anyone
   wants to route.
 - **General.** The macOS pane retitled: *Start Wayfork at sign-in*, *Connect on launch*,
-  the two reliability toggles, the DNS block (F12's system-resolver switch plus the
+  the two reliability toggles plus *Tunnel check* (Default: Cloudflare with Google fallback,
+  or Custom HTTPS URL using the same page-owned mode and guarded blur commit as Direct
+  DNS), the DNS block (F12's system-resolver switch plus the
   System/Custom resolver pair — the prototype's board 6 does not draw it, but the setting
   exists and would otherwise be unreachable), the log level with its debug warning, a
   `NumberBox` for the retention and *Open Logs Folder*, then the service block and About.
@@ -1243,18 +1251,23 @@ Design in [02-ux.md](02-ux.md) § Variant C, [01-data-model.md](01-data-model.md
   Fluent `ToggleSwitch`, `InfoBar` for the hints, `Expander` rows as today.
 - **Prober (WM10)**: the Go service issues the same `GET /proxies/t-<id>/delay` calls from
   `internal/core` (an `http.Client` on the loopback controller — no Win32), same 10 s round,
-  same 3-strike *unreachable*; the snapshot gains `latency` with the same JSON keys, so
-  the Dart `TrafficSnapshot` decoder is the only app change. "Connected" for OpenVPN is the
-  management `CONNECTED` state as on macOS; for WireGuard the endpoint's presence.
+  same 3-strike *unreachable*; default mode probes Cloudflare primary with Google fallback
+  (300 s sticky TTL), while an optional custom HTTPS `probeURL` probes only that URL with
+  no fallback and updates live without restarting sing-box. The snapshot gains `latency`
+  with the same JSON keys, so the Dart `TrafficSnapshot` decoder is the only app change.
+  "Connected" for OpenVPN is the management `CONNECTED` state as on macOS; for WireGuard
+  the endpoint's presence.
 - **Recent hosts (WM12)**: `processPath` comes from sing-box's `find_process` on Windows
   too (an image path like `C:\Program Files\...\msedge.exe`); the app maps it to an icon
   through `SHGetFileInfo` (`win32`) and to a display name from the exe's version resource,
   falling back to the file name. The trust-boundary amendment (00-architecture.md § 7)
   applies to the named pipe the same way.
-- **Groups (WM13)**: `core/validate.go` has no outbound-type whitelist *(verify, as for
-  F13)*, so `urltest` / `selector` pass through; the *first live* `PUT /proxies/g-<id>`
-  lives next to the prober in `internal/core`. The group's `localProxy` and `groupID` on
-  rules use the same JSON keys as Swift — the export must round-trip both ways.
+- **Groups (WM13)**: both `fastest` and `firstLive` emit `selector` outbounds (legacy
+  `urltest` remains accepted in old-plan fallback and log parsers); the daemon-side
+  `PUT /proxies/g-<id>` steering for both policies lives next to the prober in
+  `internal/core` / `internal/service/prober.go` (50 ms hysteresis and mixed-endpoint
+  alignment for `fastest`). The group's `localProxy` and `groupID` on rules use the same
+  JSON keys as Swift — the export must round-trip both ways.
 - **Local proxy (WM14)**: `mixed` on `127.0.0.1` needs no firewall rule (loopback is
   exempt) and no elevation; the copy button copies `socks5h://127.0.0.1:<port>` as on
   macOS and the hint names `curl.exe`. `netsh`-style port reservations are not touched;

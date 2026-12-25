@@ -117,3 +117,94 @@ func TestRuleSetIDAndTunnelID(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateProbeURL(t *testing.T) {
+	exact256 := "https://example.com/" + strings.Repeat("a", MaxProbeURLBytes-len("https://example.com/"))
+	valid := map[string]string{
+		"https://cp.cloudflare.com/generate_204":  "https://cp.cloudflare.com/generate_204",
+		"  HTTPS://Example.COM/Check?A=1  ":       "https://Example.COM/Check?A=1",
+		"https://example.com/204\n":               "https://example.com/204",
+		"https://192.168.1.10:8443/health":        "https://192.168.1.10:8443/health",
+		"https://[::1]/generate_204":              "https://[::1]/generate_204",
+		"https://[2001:db8::1]:65535/204?k=V":     "https://[2001:db8::1]:65535/204?k=V",
+		"https://example.com:1":                   "https://example.com:1",
+		"https://example.com/path?email=a@b.test": "https://example.com/path?email=a@b.test",
+		exact256: exact256,
+	}
+	for raw, want := range valid {
+		got, err := ValidateProbeURL(raw)
+		if err != nil || got != want {
+			t.Errorf("ValidateProbeURL(%q) = %q, %v; want %q, nil", raw, got, err, want)
+		}
+	}
+
+	invalid := []string{
+		"",
+		"   \t\n  ",
+		exact256 + "b",
+		"http://example.com/204",
+		"ftp://example.com/204",
+		"example.com/204",
+		"https://exa mple.com/204",
+		"https://example.com/20\n4",
+		"https://example.com/a\x00b",
+		"https://example.com/a\x1fb",
+		"https://example.com/a\x7fb",
+		"https://example.com/204#frag",
+		"https://example.com/204#",
+		"https://user:pass@example.com/204",
+		"https://user@example.com/204",
+		"https://example.com\\path",
+		"https://",
+		"https:///path",
+		"https://?a=1",
+		"https://:443/204",
+		"https://example.com:/204",
+		"https://example.com:0/204",
+		"https://example.com:65536/204",
+		"https://example.com:abc/204",
+		"https://example.com:1:2/204",
+		"https://[::1/204",
+		"https://[]/204",
+		"https://[1.2.3.4]/204",
+		"https://[fe80::1%eth0]/204",
+		"https://[::1]:0/204",
+		"https://[::1]:65536/204",
+		"https://[::1]abc/204",
+	}
+	for _, raw := range invalid {
+		if got, err := ValidateProbeURL(raw); err == nil {
+			t.Errorf("ValidateProbeURL(%q) succeeded with %q, want error", raw, got)
+		}
+	}
+}
+
+func TestPlanValidationProbeURLAndGroupPolicies(t *testing.T) {
+	okPlan := testPlan(nil, nil, "{}")
+	okPlan.ProbeURL = "https://probe.example/204"
+	okPlan.GroupPolicies = map[string]string{
+		idA: "fastest",
+		idB: "firstLive",
+	}
+	if reason := validationReason(okPlan); reason != "" {
+		t.Fatalf("valid probeURL/groupPolicies rejected: %s", reason)
+	}
+
+	badURL := okPlan
+	badURL.ProbeURL = "http://insecure.example/204"
+	if reason := validationReason(badURL); !strings.Contains(reason, "probeURL") {
+		t.Errorf("bad probeURL reason = %q", reason)
+	}
+
+	badKey := testPlan(nil, nil, "{}")
+	badKey.GroupPolicies = map[string]string{strings.ToUpper(idHex): "fastest"}
+	if reason := validationReason(badKey); !strings.Contains(reason, "UUID") {
+		t.Errorf("bad groupPolicies key reason = %q", reason)
+	}
+
+	badPolicy := testPlan(nil, nil, "{}")
+	badPolicy.GroupPolicies = map[string]string{idA: "urltest"}
+	if reason := validationReason(badPolicy); !strings.Contains(reason, "fastest") {
+		t.Errorf("bad groupPolicies value reason = %q", reason)
+	}
+}

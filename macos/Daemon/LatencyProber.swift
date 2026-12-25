@@ -9,13 +9,25 @@ actor LatencyProber {
     /// Ids of the tunnels worth probing right now: routed by the plan, and for OpenVPN
     /// tunnels in the `connected` state. Set by the supervisor, which knows both.
     typealias TunnelSource = @Sendable () async -> [String]
-    /// *First live* groups by id with their members in the group's order (F16): the
-    /// `selector` outbounds of the current plan. Set by the supervisor.
-    typealias GroupSource = @Sendable () async -> [String: [String]]
+
+    /// One routed group supplied to the prober for *first live* or *fastest* selection (F16).
+    struct ManagedGroup: Sendable, Equatable {
+        var policy: GroupPolicy
+        var members: [String]
+    }
+
+    /// All routed groups by id with their effective policy and members in group order (F16).
+    typealias GroupSource = @Sendable () async -> [String: ManagedGroup]
 
     private enum Failure: Error {
         case httpStatus(Int)
         case notHTTP
+    }
+
+    private struct ProbeOutcome {
+        var milliseconds: Int?
+        var endpoint: ProbeEndpoint?
+        var primaryFailed: Bool
     }
 
     private let hub: ClientHub
@@ -24,6 +36,9 @@ actor LatencyProber {
     private var tracker = LatencyTracker()
     private var tunnels: TunnelSource = { [] }
     private var groups: GroupSource = { [:] }
+    private var activeEndpoint: ClashAPIEndpoint?
+    /// Normalized custom HTTPS probe URL; nil means default Cloudflare primary + Google fallback.
+    private var probeURL: String?
     private var round: Task<Void, Never>?
     private var generation = 0
     private var onDemandInFlight = false
@@ -54,15 +69,34 @@ actor LatencyProber {
         groups = source
     }
 
+    /// Updates the custom probe URL live (D5/D6). If the normalized value changed, resets
+    /// sticky fallback states and failure streaks (along with old-endpoint histories) and
+    /// immediately starts a fresh round when already running.
+    func setProbeURL(_ url: String?) {
+        let normalized: String?
+        if let url, case .success(let valid) = ProbeURLValidation.validate(url) {
+            normalized = valid
+        } else {
+            normalized = nil
+        }
+        guard normalized != probeURL else { return }
+        probeURL = normalized
+        tracker.clear()
+        if let endpoint = activeEndpoint {
+            start(endpoint, onlyMissing: false)
+        }
+    }
+
     /// sing-box is up on `endpoint`: keep existing histories across restarts, probe only
     /// tunnels without a sample yet right away, then continue on the regular interval.
-    func start(_ endpoint: ClashAPIEndpoint) {
+    func start(_ endpoint: ClashAPIEndpoint, onlyMissing: Bool = true) {
         pause()
+        activeEndpoint = endpoint
         generation += 1
         let generation = generation
         round = Task { [weak self] in
             guard let self else { return }
-            await self.probeRound(endpoint, generation: generation, onlyMissing: true)
+            await self.probeRound(endpoint, generation: generation, onlyMissing: onlyMissing)
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(LatencyProbe.interval))
                 guard !Task.isCancelled else { return }
@@ -75,6 +109,7 @@ actor LatencyProber {
     func pause() {
         round?.cancel()
         round = nil
+        activeEndpoint = nil
     }
 
     /// Turn Off: stop and forget everything.
@@ -151,13 +186,36 @@ actor LatencyProber {
         _ endpoint: ClashAPIEndpoint, generation: Int, onlyMissing: Bool = false
     ) async {
         let ids = await tunnels()
+        guard generation == self.generation, round != nil else { return }
         tracker.retain(tunnels: Set(ids))
         let targets = onlyMissing ? ids.filter { tracker.samples[$0] == nil } : ids
+        let customURL = probeURL
+        var roundLatencies: [String: Int] = [:]
         for id in targets {
             guard generation == self.generation, round != nil else { return }
-            let milliseconds = await probe(tunnel: id, at: endpoint)
+            let outcome = await probe(
+                tunnel: id, customURL: customURL, at: endpoint, generation: generation)
             guard generation == self.generation, round != nil else { return }
-            switch tracker.record(tunnel: id, milliseconds: milliseconds, at: Date()) {
+            let now = Date()
+            if customURL == nil {
+                switch tracker.recordFallback(
+                    tunnel: id,
+                    succeededWith: outcome.endpoint,
+                    primaryFailed: outcome.primaryFailed,
+                    at: now)
+                {
+                case .switchedToFallback(let tunnel):
+                    hub.post(.info, "probe: t-\(tunnel) primary failed, using fallback")
+                case .returnedToPrimary(let tunnel):
+                    hub.post(.info, "probe: t-\(tunnel) primary reachable again")
+                case nil:
+                    break
+                }
+            }
+            if let milliseconds = outcome.milliseconds {
+                roundLatencies[id] = milliseconds
+            }
+            switch tracker.record(tunnel: id, milliseconds: outcome.milliseconds, at: now) {
             case .becameUnreachable(let tunnel, let failures):
                 hub.post(.warning, "probe: t-\(tunnel) unreachable after \(failures) failures")
             case .recovered(let tunnel, let milliseconds):
@@ -166,22 +224,99 @@ actor LatencyProber {
                 break
             }
         }
-        await selectFirstLive(endpoint, generation: generation)
+        // For members skipped in an `onlyMissing` startup round, reuse their latest sample.
+        if onlyMissing {
+            let targetSet = Set(targets)
+            for id in ids where !targetSet.contains(id) {
+                if let ms = tracker.samples[id]?.milliseconds {
+                    roundLatencies[id] = ms
+                }
+            }
+        }
+        await selectGroups(
+            endpoint, roundLatencies: roundLatencies, customURL: customURL, generation: generation)
     }
 
-    /// After a round, points every *first live* group at the first member whose latest
-    /// probe passed — only when sing-box's `now` differs (docs/design/05-daemon.md, "Group
-    /// selection"). No member passing: the selector is left where it is.
-    private func selectFirstLive(_ endpoint: ClashAPIEndpoint, generation: Int) async {
+    /// After a round, points every routed group at its wanted member (*first live* or
+    /// *fastest* with mixed-endpoint alignment and 50 ms hysteresis) — only when sing-box's
+    /// `now` differs (docs/design/05-daemon.md, "Group selection").
+    private func selectGroups(
+        _ endpoint: ClashAPIEndpoint,
+        roundLatencies: [String: Int],
+        customURL: String?,
+        generation: Int
+    ) async {
         let groups = await groups()
-        for (id, members) in groups.sorted(by: { $0.key < $1.key }) {
+        var alignedFallbackCache: [String: Int?] = [:]
+        for (id, group) in groups.sorted(by: { $0.key < $1.key }) {
             guard generation == self.generation, round != nil else { return }
-            guard let wanted = GroupSelection.wantedMember(order: members, samples: tracker.samples)
-            else { continue }
             let tag = TunnelGroup.outboundTagPrefix + id
-            let wantedTag = Tunnel.outboundTagPrefix + wanted
-            guard let current = await currentMember(of: tag, at: endpoint), current != wantedTag
-            else { continue }
+            let wantedID: String
+            let currentTag: String
+            switch group.policy {
+            case .firstLive:
+                guard
+                    let selected = GroupSelection.wantedMember(
+                        order: group.members, samples: tracker.samples)
+                else { continue }
+                let wantedTag = Tunnel.outboundTagPrefix + selected
+                guard let now = await currentMember(of: tag, at: endpoint), now != wantedTag
+                else { continue }
+                wantedID = selected
+                currentTag = now
+            case .fastest:
+                var groupLatencies: [String: Int] = [:]
+                for member in group.members {
+                    if let ms = roundLatencies[member] {
+                        groupLatencies[member] = ms
+                    }
+                }
+                guard !groupLatencies.isEmpty else { continue }
+                var comparisonMs = groupLatencies
+                if customURL == nil {
+                    let endpoints = groupLatencies.keys.compactMap {
+                        tracker.fallback.lastEndpoint[$0]
+                    }
+                    if endpoints.contains(.primary) && endpoints.contains(.fallback) {
+                        for member in group.members {
+                            guard let ms = groupLatencies[member],
+                                tracker.fallback.lastEndpoint[member] == .primary
+                            else { continue }
+                            let fallbackMs: Int?
+                            if let cached = alignedFallbackCache[member] {
+                                fallbackMs = cached
+                            } else {
+                                guard generation == self.generation, round != nil else { return }
+                                let measured = await probeOnce(
+                                    tunnel: member,
+                                    url: ProbeEndpoint.fallback.url,
+                                    at: endpoint,
+                                    context: " alignment fallback")
+                                guard generation == self.generation, round != nil else { return }
+                                alignedFallbackCache[member] = measured
+                                fallbackMs = measured
+                            }
+                            comparisonMs[member] = fallbackMs ?? ms
+                        }
+                    }
+                }
+                guard let now = await currentMember(of: tag, at: endpoint) else { continue }
+                guard generation == self.generation, round != nil else { return }
+                let currentID = Tunnel.tunnelID(fromOutboundTag: now)
+                guard
+                    let selected = GroupSelection.wantedFastestMember(
+                        order: group.members,
+                        latencies: comparisonMs,
+                        current: currentID,
+                        tolerance: LatencyProbe.fastestTolerance)
+                else { continue }
+                let wantedTag = Tunnel.outboundTagPrefix + selected
+                guard now != wantedTag else { continue }
+                wantedID = selected
+                currentTag = now
+            }
+            guard generation == self.generation, round != nil else { return }
+            let wantedTag = Tunnel.outboundTagPrefix + wantedID
             var request = URLRequest(url: endpoint.proxyURL(outboundTag: tag))
             request.httpMethod = "PUT"
             request.setValue("Bearer \(endpoint.secret)", forHTTPHeaderField: "Authorization")
@@ -193,10 +328,11 @@ actor LatencyProber {
                 guard (200..<300).contains(http.statusCode) else {
                     throw Failure.httpStatus(http.statusCode)
                 }
-                hub.post(.info, "group: \(tag) now via \(wantedTag) (was \(current))")
+                hub.post(.info, "group: \(tag) now via \(wantedTag) (was \(currentTag))")
             } catch {
                 hub.post(
-                    .warning, "group: \(tag) could not switch to \(wantedTag) (\(describe(error)))")
+                    .warning,
+                    "group: \(tag) could not switch to \(wantedTag) (\(describe(error)))")
             }
         }
     }
@@ -218,10 +354,42 @@ actor LatencyProber {
         }
     }
 
-    /// One request through the tunnel; nil when sing-box reports a failure or a timeout.
-    private func probe(tunnel id: String, at endpoint: ClashAPIEndpoint) async -> Int? {
+    /// Probes one tunnel through `customURL` (no fallback) or the default sticky fallback
+    /// order (`[primary, fallback]` or `[fallback, primary]`).
+    private func probe(
+        tunnel id: String, customURL: String?, at endpoint: ClashAPIEndpoint, generation: Int
+    ) async -> ProbeOutcome {
+        if let customURL {
+            let ms = await probeOnce(tunnel: id, url: customURL, at: endpoint)
+            return ProbeOutcome(milliseconds: ms, endpoint: nil, primaryFailed: false)
+        }
+        let order = tracker.fallback.endpointOrder(for: id, at: Date())
+        var primaryFailed = false
+        for candidate in order {
+            guard generation == self.generation, round != nil else {
+                return ProbeOutcome(milliseconds: nil, endpoint: nil, primaryFailed: false)
+            }
+            if let ms = await probeOnce(tunnel: id, url: candidate.url, at: endpoint) {
+                return ProbeOutcome(
+                    milliseconds: ms, endpoint: candidate, primaryFailed: primaryFailed)
+            }
+            if candidate == .primary {
+                primaryFailed = true
+            }
+        }
+        return ProbeOutcome(milliseconds: nil, endpoint: nil, primaryFailed: primaryFailed)
+    }
+
+    /// One request through the tunnel to `probeURL`; nil when sing-box reports a failure or
+    /// a timeout. Does not mutate `tracker`.
+    private func probeOnce(
+        tunnel id: String,
+        url probeURL: String,
+        at endpoint: ClashAPIEndpoint,
+        context: String = ""
+    ) async -> Int? {
         let url = endpoint.delayURL(
-            outboundTag: Tunnel.outboundTagPrefix + id, probeURL: LatencyProbe.url,
+            outboundTag: Tunnel.outboundTagPrefix + id, probeURL: probeURL,
             timeout: LatencyProbe.timeout)
         var request = URLRequest(url: url)
         request.setValue("Bearer \(endpoint.secret)", forHTTPHeaderField: "Authorization")
@@ -231,7 +399,7 @@ actor LatencyProber {
             guard http.statusCode == 200 else { throw Failure.httpStatus(http.statusCode) }
             return try ClashDelay.decode(data)
         } catch {
-            hub.post(.debug, "probe: t-\(id) failed (\(describe(error)))")
+            hub.post(.debug, "probe: t-\(id)\(context) failed (\(describe(error)))")
             return nil
         }
     }

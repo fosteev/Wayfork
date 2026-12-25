@@ -969,10 +969,15 @@ final class TrafficSnapshot {
   );
 }
 
-/// Constants shared by the service's prober, the `urltest` groups the
-/// generator emits (F16) and the card (F14).
+/// Constants shared by the service's prober, daemon-driven group selection
+/// (F16) and the card (F14).
 abstract final class LatencyProbe {
   static const url = SingBoxConstants.probeURL;
+  static const fallbackURL = SingBoxConstants.probeFallbackURL;
+  static const fallbackSticky = Duration(
+    seconds: SingBoxConstants.probeFallbackStickySeconds,
+  );
+  static const fastestTolerance = SingBoxConstants.groupTolerance;
   static const interval = Duration(
     seconds: SingBoxConstants.probeIntervalSeconds,
   );
@@ -1136,7 +1141,8 @@ final class LatencySample {
   );
 }
 
-/// What sing-box's selector / urltest for one group currently points at (F16).
+/// What sing-box's selector for one group currently points at (F16) — chosen
+/// by the service for both `firstLive` and `fastest` (or legacy `urltest`).
 final class GroupState {
   const GroupState({this.activeMember});
 

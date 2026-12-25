@@ -497,10 +497,9 @@ route rule, the same fake-ip DNS rule, and — when it is the default exit — t
 
 ```json
 "outbounds": [ …,
-  { "type": "urltest", "tag": "g-<grp>",
+  { "type": "selector", "tag": "g-<grp>",
     "outbounds": ["t-<home>", "t-<lab>"],
-    "url": "https://cp.cloudflare.com/generate_204", "interval": "10s",
-    "tolerance": 50, "idle_timeout": "30m", "interrupt_exist_connections": false }
+    "default": "t-<home>", "interrupt_exist_connections": false }
 ],
 "route": {
   "rules": [ …, { "rule_set": "rules-g-<grp>", "outbound": "g-<grp>" }, … ],
@@ -508,29 +507,32 @@ route rule, the same fake-ip DNS rule, and — when it is the default exit — t
 }
 ```
 
-- **Fastest** is sing-box's own `urltest`: it probes every member through itself every
-  `interval` against the F14 probe URL (the same URL, so the numbers on the cards and the
-  choice inside the group agree), picks the lowest delay and only switches when another
-  member is faster by more than `tolerance` (50 ms) — the hysteresis that keeps a group
-  from flapping between two similar tunnels. `interrupt_exist_connections: false`: a
-  connection stays on the member it started on; when that member dies the connection is
-  dead anyway and the next one takes the new choice.
-- **First live** is a `selector` (`"type": "selector", "outbounds": [...], "default":
-  "<first member>", "interrupt_exist_connections": false`) that the daemon points at the
-  first member whose F14 probe passes, re-evaluated after every probe round
-  ([05-daemon.md](05-daemon.md) § Tunnel latency). Decided 2026-09-15 against dropping the
-  policy: `urltest`'s `tolerance` cannot express "prefer this one unless it is down" —
-  it always converges on the fastest, and a user who ordered a cheap tunnel before an
-  expensive one wants the order, not the race. The cost is ten lines in the prober.
+- **Fastest** is a `selector` steered by the daemon's prober
+  ([05-daemon.md](05-daemon.md) § Group selection), not sing-box's `urltest` (which
+  accepts only a single `url` and cannot fall back across probe endpoints). After every
+  probe round the prober picks the live member with the lowest latency (ties broken by
+  member order), only switching when another member is faster by more than 50 ms
+  (hysteresis against flapping). In default mode, if live members succeeded on mixed
+  endpoints (some primary, some fallback), primary-measured members are re-probed once
+  against the fallback URL so the comparison stays apples-to-apples.
+  `interrupt_exist_connections: false`: a connection stays on the member it started on;
+  when that member dies the connection is dead anyway and the next one takes the new
+  choice.
+- **First live** uses the same `selector` shape (`"type": "selector", "outbounds": [...],
+  "default": "<first member>", "interrupt_exist_connections": false`); the daemon points it
+  at the first member whose F14 probe passes, re-evaluated after every probe round
+  ([05-daemon.md](05-daemon.md) § Group selection). Decided 2026-09-15 against dropping the
+  policy: a hysteresis threshold cannot express "prefer this one unless it is down" — a
+  user who ordered a cheap tunnel before an expensive one wants the order, not the race.
 - **Members** are emitted as today (`t-<id>` outbounds); a member that is disabled or
   lacks its secret is left out of `outbounds`. A group with no usable member is dropped
   with its rule-set and route rule, exactly like a disabled tunnel (its rules then fall to
-  the default route); with one usable member the `urltest` / `selector` has one entry.
+  the default route); with one usable member the `selector` has one entry.
 - **Order** in `route.rules`: tunnels first in store order, then groups in store order
   (matching the Rules page); the shadowing rule spans both.
 - **DNS**: a member resolves as its kind does — an OpenVPN or WireGuard member through its
-  own `domain_resolver`, a proxy member server-side — because `urltest` and `selector`
-  hand the connection to the member with the domain intact (fake-ip + `reverse_mapping`).
+  own `domain_resolver`, a proxy member server-side — because `selector` hands the
+  connection to the member with the domain intact (fake-ip + `reverse_mapping`).
   Nothing is emitted for the group itself. As the *default exit*, `dns.final` is a DoT
   server `{"type":"tls","tag":"dns-g-<grp>","server":"1.1.1.1","detour":"g-<grp>"}` —
   the group dials it through whichever member is active, which works for both member
@@ -542,9 +544,10 @@ route rule, the same fake-ip DNS rule, and — when it is the default exit — t
   member's number would otherwise double-count).
 - Golden variants: `group-fastest` (two members, rules under the group),
   `group-first-live`, `group-default` (the group as the default exit, DoT through it),
-  `group-one-member` (one member skipped). All four pass `sing-box check` on 1.13.19,
-  `urltest` / `selector` with a `direct`-typed (`bind_interface`) member included
-  (verified 2026-09-15 by the golden tests on both the Swift and the Go side).
+  `group-one-member` (one member skipped). All four emit `selector` and pass
+  `sing-box check` (including with a `direct`-typed `bind_interface` member).
+  The frozen F23 snapshot under `fixtures/legacy-f23/` intentionally retains historical
+  `urltest` output for compatibility.
 
 ## Local proxy ports (F17)
 
@@ -675,10 +678,15 @@ Clash API rather than by the daemon dialling anything itself: `GET
 /proxies/t-<id>/delay?url=<probe>&timeout=5000` makes sing-box send one HTTP request to the
 probe URL *through that outbound* and answer `{ "delay": <ms> }` or an error. One request
 per connected tunnel every 10 s, sequentially, from the daemon's prober
-([05-daemon.md](05-daemon.md) § Tunnel latency). Probe URL: `https://cp.cloudflare.com/
-generate_204` — small, anycast, no cookies, the same one the `urltest` groups use;
-not user-configurable in this cut. Nothing in the generated config changes for F14 (the
-groups' `url` above is the same constant, so the goldens pin it).
+([05-daemon.md](05-daemon.md) § Tunnel latency).
+
+In **default mode** (`Settings.probeURL == nil`), the primary probe URL is
+`https://cp.cloudflare.com/generate_204` and the automatic fallback is
+`https://www.gstatic.com/generate_204` — tried only when the primary fails, with a 300 s
+per-tunnel sticky TTL. In **custom mode** (`Settings.probeURL != nil`), the prober checks
+only the configured HTTPS URL with no hidden fallback to Cloudflare or Google. Because the
+probe URL is not embedded in `sing-box.json`, switching between default and custom updates
+the prober live without restarting sing-box.
 
 ## Hot reload vs restart
 
@@ -694,7 +702,8 @@ groups' `url` above is the same constant, so the goldens pin it).
 | `directDNS`, log level | restart |
 | Effective resolvers or gateway changed (network switch, manual DNS edited) | `route_exclude_address` / reject rule change → restart; the daemon moves the override on its own |
 | Tunnel credentials / OpenVPN config body | no sing-box change; openvpn process restarted |
-| Group created / deleted / members or policy changed (F16) | outbounds change → restart |
+| `probeURL` or group policy changed | no sing-box change; pushed live to the prober (`probeURL` change resets sticky state and failure streaks and kicks a fresh round) |
+| Group created / deleted / members changed (F16) | outbounds change → restart |
 | Rules under a group | rewrite `rules-g-<id>.json` → hot reload |
 | Local proxy toggled or port changed (F17) | inbounds change → restart |
 | Block list switch (F18) | rule-set reference and rules change → restart |

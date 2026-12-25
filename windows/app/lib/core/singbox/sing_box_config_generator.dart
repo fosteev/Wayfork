@@ -437,28 +437,15 @@ abstract final class SingBoxConfigGenerator {
           .where(routedIDs.contains)
           .map((id) => '${Tunnel.outboundTagPrefix}$id')
           .toList();
-      switch (group.policy) {
-        case GroupPolicy.fastest:
-          outbounds.add({
-            'type': 'urltest',
-            'tag': group.outboundTag,
-            'outbounds': members,
-            'url': SingBoxConstants.probeURL,
-            'interval': SingBoxConstants.groupProbeInterval,
-            'tolerance': SingBoxConstants.groupTolerance,
-            'idle_timeout': SingBoxConstants.groupIdleTimeout,
-            'interrupt_exist_connections': false,
-          });
-        case GroupPolicy.firstLive:
-          // The service moves the selection after every probe round.
-          outbounds.add({
-            'type': 'selector',
-            'tag': group.outboundTag,
-            'outbounds': members,
-            'default': members.first,
-            'interrupt_exist_connections': false,
-          });
-      }
+      // Both `fastest` and `firstLive` use a selector steered by the service
+      // after each probe round (D2).
+      outbounds.add({
+        'type': 'selector',
+        'tag': group.outboundTag,
+        'outbounds': members,
+        'default': members.first,
+        'interrupt_exist_connections': false,
+      });
     }
     for (final group in wireGuardGroups) {
       if (group.id == defaultExit?.id) continue;

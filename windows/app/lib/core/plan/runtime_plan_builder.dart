@@ -297,6 +297,11 @@ abstract final class RuntimePlanBuilder {
       autoReconnect: store.settings.autoReconnect,
       logLevel: store.settings.logLevel,
       overrideSystemDNS: store.settings.overrideSystemDNS,
+      probeURL: store.settings.probeURL,
+      groupPolicies: {
+        for (final group in generated.routedGroups)
+          group.id.toLowerCase(): group.policy,
+      },
     );
     return RuntimePlanBuildResult(
       plan: plan,

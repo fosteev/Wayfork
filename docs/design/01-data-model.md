@@ -155,6 +155,7 @@ struct Settings: Codable {
     var logLevel: LogLevel = .info
     var logRetentionDays = 7
     var blockList = BlockListSettings()  // F18
+    var probeURL: String? = nil          // nil = default Cloudflare + Google fallback
 }
 
 struct BlockListSettings: Codable {   // F18
@@ -164,6 +165,13 @@ struct BlockListSettings: Codable {   // F18
 
 enum DirectDNS: Codable { case system; case custom([String]) }
 ```
+
+`probeURL` is omitted from JSON when `nil` (same pattern as `blockList`, keeping existing
+`store.json` files and fixtures byte-identical) and preserved by `ExportDocument`. When set,
+outer whitespace is trimmed and the value must be an `https://` URL (scheme normalized
+lowercase): 1…256 UTF-8 bytes, no whitespace or ASCII control characters, non-empty host
+(domain, IPv4, or bracketed IPv6; private/LAN IPs allowed), optional port `1…65535`, no
+userinfo (`user@`), and no `#fragment`; path and query are allowed.
 
 VLESS tunnels have no DNS setting: sing-box hands the domain to the VLESS server, which
 resolves it remotely. Only OpenVPN tunnels need a resolver reachable through the tunnel.
@@ -319,7 +327,7 @@ Semantics:
   generated from the usable members. With none usable the generator drops the group and
   its rules (they fall to the default route) and the UI marks it `No member reachable`
   — the same behaviour as a disabled tunnel. With exactly one usable member the group is
-  still emitted (a `urltest` of one), so the config shape does not change with liveness.
+  still emitted (a `selector` of one), so the config shape does not change with liveness.
 - Deleting a tunnel removes it from every group; a group left with fewer than two
   members is deleted with its rules after the same confirmation a tunnel gets
   (`Delete tunnel, the group Streaming it leaves too small, and their N rules?`).

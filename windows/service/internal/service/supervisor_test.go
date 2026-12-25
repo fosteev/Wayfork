@@ -341,6 +341,45 @@ func TestStopAbortsAStartThatIsStillVerifying(t *testing.T) {
 	}
 }
 
+func TestApplyUpdatesProbeURLLiveWithoutSingBoxRestart(t *testing.T) {
+	supervisor, _, runner, _, _, _ := newTestSupervisor(t)
+	ctx := context.Background()
+	supervisor.Bootstrap(ctx)
+
+	const groupID = "11111111-1111-1111-1111-111111111111"
+	cfg := `{"log":{"level":"info"},"outbounds":[{"type":"selector","tag":"g-` + groupID + `","outbounds":["t-` + tunnelA + `"]}]}`
+	plan := testPlan(nil, nil, cfg)
+	plan.GroupPolicies = map[string]string{groupID: "fastest"}
+	if result := supervisor.Apply(ctx, plan); !result.OK {
+		t.Fatalf("initial apply = %+v", result)
+	}
+	if got := len(runner.started("sing-box")); got != 1 {
+		t.Fatalf("expected 1 sing-box start, got %d", got)
+	}
+	groups := supervisor.managedGroups()
+	if groups[groupID].Policy != "fastest" {
+		t.Fatalf("managedGroups = %+v", groups)
+	}
+
+	updated := plan
+	updated.ProbeURL = "https://probe.example/204"
+	if result := supervisor.Apply(ctx, updated); !result.OK {
+		t.Fatalf("live probeURL apply = %+v", result)
+	}
+	if got := len(runner.started("sing-box")); got != 1 {
+		t.Fatalf("changing probeURL restarted sing-box (%d starts)", got)
+	}
+	if got := supervisor.GetStatus(ctx).PlanHash; got != updated.PlanHash() {
+		t.Fatalf("status planHash = %s, want %s", got, updated.PlanHash())
+	}
+	supervisor.sampler.Prober().mu.Lock()
+	gotProbeURL := supervisor.sampler.Prober().probeURL
+	supervisor.sampler.Prober().mu.Unlock()
+	if gotProbeURL != "https://probe.example/204" {
+		t.Fatalf("prober probeURL = %q, want https://probe.example/204", gotProbeURL)
+	}
+}
+
 func TestReconnectAndInfoAndDiagnostics(t *testing.T) {
 	supervisor, _, runner, _, _, env := newTestSupervisor(t)
 	ctx := context.Background()

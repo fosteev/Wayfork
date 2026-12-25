@@ -31,19 +31,22 @@ abstract final class SingBoxConstants {
   /// The DDR special-use name mDNSResponder queries to upgrade to DoH/DoT.
   static const ddrDiscoveryName = '_dns.resolver.arpa';
 
-  /// Constants shared by the service's prober and the `urltest` groups (F14,
-  /// F16): the same URL, so the numbers on the cards and the choice inside a
-  /// group agree.
+  /// Constants shared by the service's prober and the card (F14, F16):
+  /// Cloudflare is primary, Google is the automatic fallback when primary fails.
   static const probeURL = 'https://cp.cloudflare.com/generate_204';
+  static const probeFallbackURL = 'https://www.gstatic.com/generate_204';
+  static const probeFallbackStickySeconds = 300;
   static const probeIntervalSeconds = 10;
   static const probeTimeoutSeconds = 5;
   static const onDemandProbeTimeoutSeconds = 10;
   static const probeHistoryLength = 12;
   static const probeFailureThreshold = 3;
 
-  /// `urltest` options of a *fastest* group (docs/design/03-routing.md).
-  static const groupProbeInterval = '${probeIntervalSeconds}s';
+  /// Hysteresis tolerance (ms) for service-driven *fastest* groups (F16).
   static const groupTolerance = 50;
+
+  /// Retained for `FrozenF23Generator` compatibility (legacy `urltest` snapshots).
+  static const groupProbeInterval = '${probeIntervalSeconds}s';
   static const groupIdleTimeout = '30m';
 
   /// The bundled block list's rule-set tag (F18).

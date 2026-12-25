@@ -443,3 +443,26 @@ private func proxyConfig(_ inbounds: [(tag: String, listen: String, port: Int)])
     counter.reset()
     #expect(counter.value(at: tomorrow, calendar: calendar) == 0)
 }
+
+@Test func planValidationChecksProbeURLAndGroupPolicies() {
+    var valid = plan([])
+    valid.probeURL = "https://probe.example:8443/generate_204"
+    valid.groupPolicies = [idA: .fastest, idB: .firstLive]
+    #expect(validationError(valid) == nil)
+
+    var badScheme = plan([])
+    badScheme.probeURL = "http://probe.example/generate_204"
+    #expect(reason(validationError(badScheme)).contains("probeURL"))
+
+    var emptyProbe = plan([])
+    emptyProbe.probeURL = ""
+    #expect(reason(validationError(emptyProbe)).contains("probeURL"))
+
+    var upperKey = plan([])
+    upperKey.groupPolicies = [idA.uppercased(): .fastest]
+    #expect(reason(validationError(upperKey)).contains("UUID"))
+
+    var badKey = plan([])
+    badKey.groupPolicies = ["not-a-uuid": .firstLive]
+    #expect(reason(validationError(badKey)).contains("UUID"))
+}

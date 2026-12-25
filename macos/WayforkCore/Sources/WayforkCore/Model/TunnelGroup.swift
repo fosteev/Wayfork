@@ -2,7 +2,7 @@ import Foundation
 
 /// How a group picks the member that carries its traffic (F16).
 public enum GroupPolicy: String, Codable, Sendable, CaseIterable {
-    /// sing-box `urltest`: the member with the lowest probe latency, with hysteresis.
+    /// A `selector` the daemon points at the lowest-latency live member, with hysteresis.
     case fastest
     /// A `selector` the daemon points at the first member whose probe passes.
     case firstLive

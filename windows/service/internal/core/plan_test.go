@@ -147,6 +147,91 @@ func TestPlanHash(t *testing.T) {
 	}
 }
 
+func TestPlanProbeURLAndGroupPoliciesWireAndHash(t *testing.T) {
+	// Cross-client Stage 2 vector pin (matches Swift RuntimePlan.planHash).
+	vector := RuntimePlan{
+		Version: PlanVersion,
+		SingBox: SingBoxPlan{
+			Config:     "{}",
+			ConfigHash: SHA256Hex("{}"),
+			RuleSets:   map[string]string{},
+		},
+		OpenVPN:           []OpenVPNRuntime{},
+		AutoReconnect:     true,
+		LogLevel:          LogLevelInfo,
+		OverrideSystemDNS: true,
+		ProbeURL:          "https://probe.example/204",
+		GroupPolicies: map[string]string{
+			"22222222-2222-2222-2222-222222222222": "firstLive",
+			"11111111-1111-1111-1111-111111111111": "fastest",
+		},
+	}
+	const wantPin = "9592e5a5405ad2df23cd0cb35b7e02c51c4bd170dea43e7f7ec25bf28c6cd724"
+	if got := vector.PlanHash(); got != wantPin {
+		t.Fatalf("cross-client planHash = %s, want %s", got, wantPin)
+	}
+
+	encoded := mustMarshal(t, vector)
+	if !strings.Contains(encoded, `"probeURL":"https://probe.example/204"`) ||
+		!strings.Contains(encoded, `"groupPolicies":{`) {
+		t.Fatalf("expected optional fields in JSON: %s", encoded)
+	}
+	var decoded RuntimePlan
+	mustUnmarshal(t, encoded, &decoded)
+	if decoded.ProbeURL != vector.ProbeURL || decoded.PlanHash() != wantPin ||
+		decoded.GroupPolicies["11111111-1111-1111-1111-111111111111"] != "fastest" ||
+		decoded.GroupPolicies["22222222-2222-2222-2222-222222222222"] != "firstLive" {
+		t.Fatalf("round trip lost fields: %+v", decoded)
+	}
+
+	// Empty values are omitted on the wire; missing fields decode empty.
+	empty := vector
+	empty.ProbeURL = ""
+	empty.GroupPolicies = nil
+	emptyEncoded := mustMarshal(t, empty)
+	if strings.Contains(emptyEncoded, "probeURL") || strings.Contains(emptyEncoded, "groupPolicies") {
+		t.Fatalf("empty optional fields must be omitted: %s", emptyEncoded)
+	}
+	var decodedEmpty RuntimePlan
+	mustUnmarshal(t, emptyEncoded, &decodedEmpty)
+	if decodedEmpty.ProbeURL != "" || len(decodedEmpty.GroupPolicies) != 0 {
+		t.Fatalf("missing optional fields must decode empty: %+v", decodedEmpty)
+	}
+
+	// Changing probeURL or groupPolicies changes PlanHash.
+	altURL := vector
+	altURL.ProbeURL = "https://other.example/204"
+	if altURL.PlanHash() == wantPin {
+		t.Error("probeURL must be part of PlanHash")
+	}
+	altPolicy := vector
+	altPolicy.GroupPolicies = map[string]string{
+		"22222222-2222-2222-2222-222222222222": "fastest",
+		"11111111-1111-1111-1111-111111111111": "fastest",
+	}
+	if altPolicy.PlanHash() == wantPin {
+		t.Error("groupPolicies must be part of PlanHash")
+	}
+
+	// EffectiveGroupPolicies resolves explicit overrides and falls back to outbound type.
+	cfg := `{"outbounds":[` +
+		`{"type":"selector","tag":"g-11111111-1111-1111-1111-111111111111","outbounds":["t-a"]},` +
+		`{"type":"selector","tag":"g-22222222-2222-2222-2222-222222222222","outbounds":["t-a"]},` +
+		`{"type":"urltest","tag":"g-33333333-3333-3333-3333-333333333333","outbounds":["t-a"]}]}`
+	legacyPlan := RuntimePlan{
+		SingBox: SingBoxPlan{Config: cfg},
+		GroupPolicies: map[string]string{
+			"11111111-1111-1111-1111-111111111111": "fastest",
+		},
+	}
+	effective := EffectiveGroupPolicies(legacyPlan)
+	if effective["11111111-1111-1111-1111-111111111111"] != "fastest" ||
+		effective["22222222-2222-2222-2222-222222222222"] != "firstLive" ||
+		effective["33333333-3333-3333-3333-333333333333"] != "fastest" {
+		t.Fatalf("EffectiveGroupPolicies = %+v", effective)
+	}
+}
+
 func TestOpenVPNConfigHash(t *testing.T) {
 	plain := ComputeOpenVPNConfigHash("client", nil, nil)
 	if plain != SHA256Hex("client\x00\x00\x00") {

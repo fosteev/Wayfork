@@ -6,6 +6,23 @@ All notable changes to Wayfork are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Custom HTTPS probe URL (macOS & Windows)** ([#8](https://github.com/fosteev/Wayfork/issues/8)).
+  Configure an optional `https://` probe endpoint under Settings › General › Reliability
+  (`Tunnel check`), applied live without restarting `sing-box` and with no hidden fallback
+  to default providers. Extends `RuntimePlan` with backward-compatible optional `probeURL`
+  and `groupPolicies` fields.
+
+### Changed
+
+- **Probe endpoint fallback and `Fastest` group steering (macOS & Windows)**
+  ([#8](https://github.com/fosteev/Wayfork/issues/8)). Tunnel probes fall back from
+  Cloudflare (`cp.cloudflare.com/generate_204`) to Google (`www.gstatic.com/generate_204`)
+  with a 5-minute sticky TTL when the primary endpoint fails. `Fastest` groups now emit
+  `selector` outbounds steered by the daemon/service with 50 ms hysteresis and
+  mixed-endpoint alignment so members are compared on the same probe endpoint.
+
 ## [0.14.0] — 2026-12-21
 
 ### Added

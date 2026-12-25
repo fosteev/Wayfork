@@ -1,6 +1,97 @@
 import Foundation
 import WayforkCore
 
+/// Probe endpoint in default mode (D6, docs/design/05-daemon.md, "Tunnel latency").
+public enum ProbeEndpoint: Sendable, Equatable {
+    case primary
+    case fallback
+
+    public var url: String {
+        switch self {
+        case .primary: LatencyProbe.url
+        case .fallback: LatencyProbe.fallbackURL
+        }
+    }
+}
+
+/// Per-tunnel sticky fallback state machine for default-mode latency probes (D6).
+/// Pure state with injectable `Date` so every transition is deterministically unit-tested.
+public struct ProbeFallbackTracker: Sendable, Equatable {
+    public enum Transition: Sendable, Equatable {
+        /// Primary failed and fallback answered; sticky window started.
+        case switchedToFallback(tunnel: String)
+        /// Primary answered while sticky was active (or just expired); sticky cleared.
+        case returnedToPrimary(tunnel: String)
+    }
+
+    public private(set) var preferFallbackUntil: [String: Date] = [:]
+    public private(set) var lastEndpoint: [String: ProbeEndpoint] = [:]
+
+    public init() {}
+
+    /// URLs to try in order for `tunnel` at `now`.
+    /// Custom mode (`customURL != nil`) tries only `[customURL]` with no fallback.
+    public func attemptOrder(
+        for tunnel: String, customURL: String? = nil, at now: Date
+    ) -> [String] {
+        if let customURL { return [customURL] }
+        return endpointOrder(for: tunnel, at: now).map(\.url)
+    }
+
+    /// Endpoints to try in order for `tunnel` in default mode at `now`.
+    public func endpointOrder(for tunnel: String, at now: Date) -> [ProbeEndpoint] {
+        if let until = preferFallbackUntil[tunnel], until > now {
+            return [.fallback, .primary]
+        }
+        return [.primary, .fallback]
+    }
+
+    /// Records a default-mode probe outcome; returns a one-time transition for `info` logging.
+    @discardableResult
+    public mutating func record(
+        tunnel: String,
+        succeededWith endpoint: ProbeEndpoint?,
+        primaryFailed: Bool,
+        at now: Date
+    ) -> Transition? {
+        guard let endpoint else {
+            lastEndpoint.removeValue(forKey: tunnel)
+            preferFallbackUntil.removeValue(forKey: tunnel)
+            return nil
+        }
+        lastEndpoint[tunnel] = endpoint
+        let hadSticky = preferFallbackUntil[tunnel] != nil
+        switch endpoint {
+        case .primary:
+            preferFallbackUntil.removeValue(forKey: tunnel)
+            return hadSticky ? .returnedToPrimary(tunnel: tunnel) : nil
+        case .fallback:
+            if primaryFailed {
+                let wasSticky = (preferFallbackUntil[tunnel] ?? .distantPast) > now
+                preferFallbackUntil[tunnel] = now.addingTimeInterval(
+                    LatencyProbe.fallbackStickyInterval)
+                return wasSticky ? nil : .switchedToFallback(tunnel: tunnel)
+            }
+            return nil
+        }
+    }
+
+    public mutating func reset(tunnel: String) {
+        preferFallbackUntil.removeValue(forKey: tunnel)
+        lastEndpoint.removeValue(forKey: tunnel)
+    }
+
+    public mutating func retain(tunnels: Set<String>) {
+        preferFallbackUntil = preferFallbackUntil.filter { tunnels.contains($0.key) }
+        lastEndpoint = lastEndpoint.filter { tunnels.contains($0.key) }
+    }
+
+    public mutating func clear() {
+        preferFallbackUntil = [:]
+        lastEndpoint = [:]
+    }
+}
+
 /// Per-tunnel probe history behind the daemon's `LatencyProber` (docs/design/05-daemon.md,
 /// "Tunnel latency"): pure bookkeeping, so the rounds themselves stay a thin loop.
 public struct LatencyTracker: Sendable, Equatable {
@@ -10,6 +101,7 @@ public struct LatencyTracker: Sendable, Equatable {
     }
 
     public private(set) var samples: [String: LatencySample] = [:]
+    public private(set) var fallback = ProbeFallbackTracker()
 
     public init() {}
 
@@ -42,8 +134,21 @@ public struct LatencyTracker: Sendable, Equatable {
         return nil
     }
 
-    /// Retry / reconnect from the card: the streak starts over so the next round decides.
+    /// Records a default-mode fallback outcome alongside sample history.
+    @discardableResult
+    public mutating func recordFallback(
+        tunnel: String,
+        succeededWith endpoint: ProbeEndpoint?,
+        primaryFailed: Bool,
+        at now: Date
+    ) -> ProbeFallbackTracker.Transition? {
+        fallback.record(
+            tunnel: tunnel, succeededWith: endpoint, primaryFailed: primaryFailed, at: now)
+    }
+
+    /// Retry / reconnect from the card: the streak and sticky fallback start over.
     public mutating func resetStreak(tunnel: String) {
+        fallback.reset(tunnel: tunnel)
         guard var sample = samples[tunnel] else { return }
         sample.failedInARow = 0
         sample.unreachable = false
@@ -53,10 +158,12 @@ public struct LatencyTracker: Sendable, Equatable {
     /// Drops tunnels that left the plan.
     public mutating func retain(tunnels: Set<String>) {
         samples = samples.filter { tunnels.contains($0.key) }
+        fallback.retain(tunnels: tunnels)
     }
 
-    /// Turn Off: histories start over.
+    /// Turn Off or `probeURL` change: histories and sticky fallback start over.
     public mutating func clear() {
         samples = [:]
+        fallback.clear()
     }
 }

@@ -55,7 +55,7 @@ var _ ipc.Handler = (*Supervisor)(nil)
 // stray routes and addresses, then idle (docs/design/08-windows.md, "Lifecycle").
 func (s *Supervisor) Bootstrap(ctx context.Context) {
 	s.sampler.Prober().SetTunnelSource(s.probeTargets)
-	s.sampler.Prober().SetGroupSource(s.firstLiveGroups)
+	s.sampler.Prober().SetGroupSource(s.managedGroups)
 	s.resolver.RestoreLeftover(ctx)
 	s.wipeRunDirectory()
 	if err := s.deps.Network.CleanupAdapters(ctx); err != nil {
@@ -282,17 +282,20 @@ func (s *Supervisor) probeTargets() []string {
 	return targets
 }
 
-// firstLiveGroups lists the plan's selector groups with their members (F16).
-func (s *Supervisor) firstLiveGroups() map[string][]string {
+// managedGroups lists the plan's routed groups with effective policies and members (D7, F16).
+func (s *Supervisor) managedGroups() map[string]core.ManagedGroup {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.plan == nil {
 		return nil
 	}
-	groups := map[string][]string{}
-	for id, outbound := range s.plan.SingBox.GroupOutbounds() {
-		if outbound.Policy == "selector" {
-			groups[id] = outbound.Members
+	outbounds := s.plan.SingBox.GroupOutbounds()
+	policies := core.EffectiveGroupPolicies(*s.plan)
+	groups := make(map[string]core.ManagedGroup, len(outbounds))
+	for id, outbound := range outbounds {
+		groups[id] = core.ManagedGroup{
+			Policy:  policies[id],
+			Members: outbound.Members,
 		}
 	}
 	return groups
@@ -406,6 +409,7 @@ func (s *Supervisor) performApply(ctx context.Context, plan core.RuntimePlan) co
 	s.sampler.SetRoutedGroups(plan.RoutedGroupIDs())
 	s.sampler.SetBlockCounting(plan.SingBox.HasBlockList() &&
 		(plan.LogLevel == core.LogLevelInfo || plan.LogLevel == core.LogLevelDebug))
+	s.sampler.Prober().SetProbeURL(plan.ProbeURL)
 
 	s.stopSessions(actions.StopOpenVPN)
 	s.engine.DeleteRuleSets(actions.StaleRuleSets)

@@ -134,7 +134,7 @@ public enum ClashDelay {
     }
 }
 
-/// `GET /proxies/<tag>` for a `selector` / `urltest` outbound: `now` is the member tag it
+/// `GET /proxies/<tag>` for a `selector` (or legacy `urltest`) outbound: `now` is the member tag it
 /// currently points at, `all` the members in the config's order (F16).
 public struct ClashProxy: Sendable, Hashable {
     public var now: String?

@@ -195,17 +195,14 @@
       "uuid" : "00000000-0000-4000-8000-0000000000aa"
     },
     {
-      "idle_timeout" : "30m",
+      "default" : "t-00000000-0000-4000-8000-000000000002",
       "interrupt_exist_connections" : false,
-      "interval" : "10s",
       "outbounds" : [
         "t-00000000-0000-4000-8000-000000000002",
         "t-00000000-0000-4000-8000-000000000001"
       ],
       "tag" : "g-00000000-0000-4000-8000-0000000000a1",
-      "tolerance" : 50,
-      "type" : "urltest",
-      "url" : "https://cp.cloudflare.com/generate_204"
+      "type" : "selector"
     }
   ],
   "route" : {

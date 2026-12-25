@@ -89,11 +89,6 @@ public enum SingBoxConfigGenerator {
         public var defaultExit: RoutedExit? = nil
     }
 
-    /// `urltest` options of a *fastest* group (docs/design/03-routing.md, "Tunnel groups").
-    public static let groupProbeInterval = "\(Int(LatencyProbe.interval))s"
-    public static let groupTolerance = 50
-    public static let groupIdleTimeout = "30m"
-
     public static let tunInterface = "utun100"
     public static let tunHostAddress = "172.19.0.1"
     public static let tunAddress = tunHostAddress + "/30"
@@ -305,28 +300,14 @@ public enum SingBoxConfigGenerator {
         for group in routedGroups {
             let members = group.members.filter { routedIDs.contains($0) }
                 .map { "\(Tunnel.outboundTagPrefix)\($0.uuidString.lowercased())" }
-            switch group.policy {
-            case .fastest:
-                outbounds.append([
-                    "type": "urltest",
-                    "tag": group.outboundTag,
-                    "outbounds": members,
-                    "url": LatencyProbe.url,
-                    "interval": groupProbeInterval,
-                    "tolerance": groupTolerance,
-                    "idle_timeout": groupIdleTimeout,
-                    "interrupt_exist_connections": false,
-                ])
-            case .firstLive:
-                // The daemon moves the selection after every probe round (05-daemon.md).
-                outbounds.append([
-                    "type": "selector",
-                    "tag": group.outboundTag,
-                    "outbounds": members,
-                    "default": members[0],
-                    "interrupt_exist_connections": false,
-                ])
-            }
+            // The daemon moves the selection after every probe round (05-daemon.md).
+            outbounds.append([
+                "type": "selector",
+                "tag": group.outboundTag,
+                "outbounds": members,
+                "default": members[0],
+                "interrupt_exist_connections": false,
+            ])
         }
         for group in wireGuardGroups where group.id != defaultExit?.id {
             dnsServers.append([

@@ -23,6 +23,10 @@ public struct RuntimePlan: Codable, Sendable, Hashable {
     public var logLevel: LogLevel
     /// Make Wayfork the system resolver while sing-box runs (F12, docs/design/05-daemon.md).
     public var overrideSystemDNS: Bool
+    /// Optional custom HTTPS probe URL; nil uses Cloudflare primary + Google fallback.
+    public var probeURL: String?
+    /// Per-group policy keyed by lowercase group UUID; omitted when empty for backward compatibility.
+    public var groupPolicies: [String: GroupPolicy]
 
     public init(
         version: Int = RuntimePlan.currentVersion,
@@ -31,7 +35,9 @@ public struct RuntimePlan: Codable, Sendable, Hashable {
         xray: [XrayRuntime] = [],
         autoReconnect: Bool = true,
         logLevel: LogLevel = .info,
-        overrideSystemDNS: Bool = true
+        overrideSystemDNS: Bool = true,
+        probeURL: String? = nil,
+        groupPolicies: [String: GroupPolicy] = [:]
     ) {
         self.version = version
         self.singBox = singBox
@@ -40,10 +46,30 @@ public struct RuntimePlan: Codable, Sendable, Hashable {
         self.autoReconnect = autoReconnect
         self.logLevel = logLevel
         self.overrideSystemDNS = overrideSystemDNS
+        self.probeURL = probeURL
+        self.groupPolicies = groupPolicies
     }
 
     private enum CodingKeys: String, CodingKey {
         case version, singBox, openVPN, xray, autoReconnect, logLevel, overrideSystemDNS
+        case probeURL, groupPolicies
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(version, forKey: .version)
+        try c.encode(singBox, forKey: .singBox)
+        try c.encode(openVPN, forKey: .openVPN)
+        try c.encode(xray, forKey: .xray)
+        try c.encode(autoReconnect, forKey: .autoReconnect)
+        try c.encode(logLevel, forKey: .logLevel)
+        try c.encode(overrideSystemDNS, forKey: .overrideSystemDNS)
+        if let probeURL, !probeURL.isEmpty {
+            try c.encode(probeURL, forKey: .probeURL)
+        }
+        if !groupPolicies.isEmpty {
+            try c.encode(groupPolicies, forKey: .groupPolicies)
+        }
     }
 
     public init(from decoder: Decoder) throws {
@@ -55,6 +81,21 @@ public struct RuntimePlan: Codable, Sendable, Hashable {
         autoReconnect = try c.decodeIfPresent(Bool.self, forKey: .autoReconnect) ?? true
         logLevel = try c.decodeIfPresent(LogLevel.self, forKey: .logLevel) ?? .info
         overrideSystemDNS = try c.decodeIfPresent(Bool.self, forKey: .overrideSystemDNS) ?? true
+        probeURL = try c.decodeIfPresent(String.self, forKey: .probeURL)
+        groupPolicies =
+            try c.decodeIfPresent([String: GroupPolicy].self, forKey: .groupPolicies) ?? [:]
+    }
+
+    /// Resolves each `g-<id>` policy from `groupPolicies`, falling back to
+    /// `singBox.groupOutbounds[id]` (`urltest` → `.fastest`, `selector` → `.firstLive`)
+    /// for older plans that predate `groupPolicies`.
+    public var effectiveGroupPolicies: [String: GroupPolicy] {
+        var result: [String: GroupPolicy] = [:]
+        for (id, outbound) in singBox.groupOutbounds {
+            result[id] =
+                groupPolicies[id] ?? (outbound.policy == .urltest ? .fastest : .firstLive)
+        }
+        return result
     }
 
     /// Routed tunnel definitions, including endpoints and exits with zero user rules.
@@ -99,6 +140,15 @@ public struct RuntimePlan: Codable, Sendable, Hashable {
         parts.append(contentsOf: openVPN.map { "\($0.id)=\($0.configHash)" })
         parts.append(contentsOf: xray.map { "xray-\($0.id)=\($0.configHash)" })
         parts.append("overrideSystemDNS=\(overrideSystemDNS)")
+        if let probeURL, !probeURL.isEmpty {
+            parts.append("probeURL=\(probeURL)")
+        }
+        if !groupPolicies.isEmpty {
+            parts.append(
+                contentsOf: groupPolicies.keys.sorted().map {
+                    "groupPolicy-\($0)=\(groupPolicies[$0]!.rawValue)"
+                })
+        }
         return Hashing.sha256Hex(parts.joined(separator: "\n"))
     }
 }
@@ -212,9 +262,9 @@ public struct LocalProxyInbound: Sendable, Hashable {
 /// One group outbound as the daemon sees it in the config (F16).
 public struct GroupOutbound: Sendable, Hashable {
     public enum Policy: String, Sendable {
-        /// The daemon points it at the first member whose probe passes.
+        /// The daemon points the `selector` at the chosen member.
         case selector
-        /// sing-box picks the lowest delay itself.
+        /// Legacy `urltest` outbound (older plans before daemon-driven *fastest*).
         case urltest
     }
 

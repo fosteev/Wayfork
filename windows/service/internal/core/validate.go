@@ -2,9 +2,17 @@ package core
 
 import (
 	"fmt"
+	"net/netip"
+	"net/url"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
+	"unicode"
 )
+
+// MaxProbeURLBytes is the maximum UTF-8 byte length for a custom probe URL (D4).
+const MaxProbeURLBytes = 256
 
 var tunnelIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
@@ -120,7 +128,136 @@ func ValidatePlanWith(plan RuntimePlan, options ValidateOptions) *DaemonError {
 			}
 		}
 	}
+	if plan.ProbeURL != "" {
+		if _, err := ValidateProbeURL(plan.ProbeURL); err != nil {
+			return ErrPlanInvalid("probeURL is invalid: " + err.Error())
+		}
+	}
+	policyIDs := make([]string, 0, len(plan.GroupPolicies))
+	for id := range plan.GroupPolicies {
+		policyIDs = append(policyIDs, id)
+	}
+	sort.Strings(policyIDs)
+	for _, id := range policyIDs {
+		if !IsTunnelID(id) {
+			return ErrPlanInvalid(fmt.Sprintf("groupPolicies key %q is not a lowercase UUID", id))
+		}
+		policy := plan.GroupPolicies[id]
+		if policy != "fastest" && policy != "firstLive" {
+			return ErrPlanInvalid(fmt.Sprintf("groupPolicies value %q for %s is not \"fastest\" or \"firstLive\"", policy, id))
+		}
+	}
 	return nil
+}
+
+// ValidateProbeURL validates a custom HTTPS probe URL per D4 and returns the normalized
+// string (outer whitespace trimmed, scheme lowercased to https://, path and query case
+// preserved).
+func ValidateProbeURL(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", fmt.Errorf("enter an HTTPS URL")
+	}
+	if len(trimmed) > MaxProbeURLBytes {
+		return "", fmt.Errorf("probe URL must be %d bytes or fewer", MaxProbeURLBytes)
+	}
+	for i := 0; i < len(trimmed); i++ {
+		b := trimmed[i]
+		if b <= 0x1F || b == 0x7F {
+			return "", fmt.Errorf("probe URL must not contain whitespace or control characters")
+		}
+	}
+	for _, r := range trimmed {
+		if unicode.IsSpace(r) {
+			return "", fmt.Errorf("probe URL must not contain whitespace or control characters")
+		}
+	}
+	if strings.ContainsRune(trimmed, '#') {
+		return "", fmt.Errorf("probe URL must not contain a # fragment")
+	}
+	schemeEnd := strings.Index(trimmed, "://")
+	if schemeEnd < 0 {
+		return "", fmt.Errorf("probe URL must start with https://")
+	}
+	if strings.ToLower(trimmed[:schemeEnd]) != "https" {
+		return "", fmt.Errorf("probe URL must start with https://")
+	}
+	afterScheme := trimmed[schemeEnd+3:]
+	authorityEnd := strings.IndexAny(afterScheme, "/?")
+	if authorityEnd < 0 {
+		authorityEnd = len(afterScheme)
+	}
+	authority := afterScheme[:authorityEnd]
+	normalized := "https://" + afterScheme
+
+	if strings.ContainsRune(authority, '@') {
+		return "", fmt.Errorf("probe URL must not contain a username or password")
+	}
+	if strings.ContainsRune(authority, '\\') {
+		return "", fmt.Errorf("probe URL host is invalid")
+	}
+	if authority == "" {
+		return "", fmt.Errorf("probe URL must include a host")
+	}
+	if strings.HasPrefix(authority, "[") {
+		closeBracket := strings.IndexRune(authority, ']')
+		if closeBracket < 0 {
+			return "", fmt.Errorf("probe URL host is invalid")
+		}
+		ipv6Host := authority[1:closeBracket]
+		if ipv6Host == "" || !isValidProbeIPv6(ipv6Host) {
+			return "", fmt.Errorf("probe URL host is invalid")
+		}
+		tail := authority[closeBracket+1:]
+		if tail != "" {
+			if !strings.HasPrefix(tail, ":") {
+				return "", fmt.Errorf("probe URL host is invalid")
+			}
+			if !isValidProbePort(tail[1:]) {
+				return "", fmt.Errorf("probe URL port must be between 1 and 65535")
+			}
+		}
+	} else {
+		if strings.ContainsAny(authority, "[]") {
+			return "", fmt.Errorf("probe URL host is invalid")
+		}
+		if colon := strings.IndexRune(authority, ':'); colon >= 0 {
+			host := authority[:colon]
+			if host == "" {
+				return "", fmt.Errorf("probe URL must include a host")
+			}
+			portText := authority[colon+1:]
+			if strings.ContainsRune(portText, ':') {
+				return "", fmt.Errorf("probe URL host is invalid")
+			}
+			if !isValidProbePort(portText) {
+				return "", fmt.Errorf("probe URL port must be between 1 and 65535")
+			}
+		}
+	}
+	parsed, err := url.Parse(normalized)
+	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil || parsed.Fragment != "" {
+		return "", fmt.Errorf("enter a valid HTTPS URL")
+	}
+	return normalized, nil
+}
+
+func isValidProbePort(text string) bool {
+	if text == "" {
+		return false
+	}
+	for i := 0; i < len(text); i++ {
+		if text[i] < '0' || text[i] > '9' {
+			return false
+		}
+	}
+	port, err := strconv.Atoi(text)
+	return err == nil && port >= 1 && port <= 65535
+}
+
+func isValidProbeIPv6(host string) bool {
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.Is6() && addr.Zone() == ""
 }
 
 // IsRowRuleSet permits only an exact lowercase UUID row filename, never paths or suffixes.

@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:wayfork/core/model/export_document.dart';
 import 'package:wayfork/core/model/rule.dart';
 import 'package:wayfork/core/model/store.dart';
+import 'package:wayfork/core/model/tunnel_group.dart';
 import 'package:wayfork/core/plan/runtime_plan_builder.dart';
 import 'package:wayfork/core/platform.dart';
 import 'package:wayfork/core/secrets/secret_store.dart';
@@ -129,6 +130,43 @@ void main() {
     expect(result.plan.overrideSystemDNS, isFalse);
     expect(result.plan.singBox.config, contains('203.0.113.10/32'));
     expect(result.plan.singBox.config, contains('192.168.31.1'));
+  });
+
+  test('plan builder carries probeURL and routed groupPolicies only', () {
+    final routedGroup = TunnelGroup(
+      id: 'AAAAAAAA-AAAA-4AAA-8AAA-000000000001',
+      name: 'Fast',
+      members: const [Fixtures.workID, Fixtures.homeID],
+      policy: GroupPolicy.fastest,
+      createdAt: Fixtures.date,
+    );
+    final disabledGroup = TunnelGroup(
+      id: 'BBBBBBBB-BBBB-4BBB-8BBB-000000000002',
+      name: 'Off',
+      isEnabled: false,
+      members: const [Fixtures.workID, Fixtures.homeID],
+      policy: GroupPolicy.firstLive,
+      createdAt: Fixtures.date,
+    );
+    final base = _twoTunnelStore();
+    final store = base.copyWith(
+      groups: [routedGroup, disabledGroup],
+      settings: base.settings.copyWith(probeURL: 'https://probe.example/204'),
+    );
+    final result = RuntimePlanBuilder.build(
+      store: store,
+      secrets: PlanSecrets(
+        vlessUUIDs: const {
+          Fixtures.homeID: '00000000-0000-4000-8000-0000000000aa',
+        },
+        openVPNConfigs: const {Fixtures.workID: 'client\n'},
+      ),
+      installDir: _installDir,
+    );
+    expect(result.plan.probeURL, 'https://probe.example/204');
+    expect(result.plan.groupPolicies, {
+      'aaaaaaaa-aaaa-4aaa-8aaa-000000000001': GroupPolicy.fastest,
+    });
   });
 }
 

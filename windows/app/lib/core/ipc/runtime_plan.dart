@@ -2,6 +2,7 @@ import 'package:collection/collection.dart';
 import 'package:wayfork/core/model/export_document.dart';
 import 'package:wayfork/core/model/settings.dart';
 import 'package:wayfork/core/model/tunnel.dart';
+import 'package:wayfork/core/model/tunnel_group.dart';
 import 'package:wayfork/core/support/hashing.dart';
 
 final class RuntimePlan {
@@ -12,7 +13,10 @@ final class RuntimePlan {
     this.autoReconnect = true,
     this.logLevel = LogLevel.info,
     this.overrideSystemDNS = true,
-  }) : openVPN = List.unmodifiable(openVPN);
+    this.probeURL,
+    Map<String, GroupPolicy> groupPolicies = const {},
+  }) : openVPN = List.unmodifiable(openVPN),
+       groupPolicies = Map.unmodifiable(groupPolicies);
 
   factory RuntimePlan.fromJson(Map<String, Object?> json) => RuntimePlan(
     version: _int(json, 'version'),
@@ -29,6 +33,10 @@ final class RuntimePlan {
     overrideSystemDNS: json['overrideSystemDNS'] == null
         ? true
         : _bool(json, 'overrideSystemDNS'),
+    probeURL: _optionalString(json, 'probeURL'),
+    groupPolicies: json['groupPolicies'] == null
+        ? const {}
+        : _groupPolicyMap(json['groupPolicies'], 'groupPolicies'),
   );
 
   static const currentVersion = 1;
@@ -42,6 +50,12 @@ final class RuntimePlan {
   final LogLevel logLevel;
   final bool overrideSystemDNS;
 
+  /// Optional custom HTTPS probe URL; null uses Cloudflare primary + Google fallback.
+  final String? probeURL;
+
+  /// Per-group policy keyed by lowercase group UUID; omitted when empty.
+  final Map<String, GroupPolicy> groupPolicies;
+
   String get planHash {
     final parts = <String>[singBox.configHash];
     final fileNames = singBox.ruleSets.keys.toList()..sort();
@@ -54,6 +68,15 @@ final class RuntimePlan {
       parts.add('${runtime.id}=${runtime.configHash}');
     }
     parts.add('overrideSystemDNS=$overrideSystemDNS');
+    if (probeURL != null && probeURL!.isNotEmpty) {
+      parts.add('probeURL=$probeURL');
+    }
+    if (groupPolicies.isNotEmpty) {
+      final ids = groupPolicies.keys.toList()..sort();
+      for (final id in ids) {
+        parts.add('groupPolicy-$id=${groupPolicies[id]!.jsonValue}');
+      }
+    }
     return Hashing.sha256Hex(parts.join('\n'));
   }
 
@@ -64,6 +87,11 @@ final class RuntimePlan {
     'autoReconnect': autoReconnect,
     'logLevel': logLevel.jsonValue,
     'overrideSystemDNS': overrideSystemDNS,
+    if (probeURL != null && probeURL!.isNotEmpty) 'probeURL': probeURL,
+    if (groupPolicies.isNotEmpty)
+      'groupPolicies': groupPolicies.map(
+        (key, value) => MapEntry(key, value.jsonValue),
+      ),
   };
 
   @override
@@ -74,7 +102,12 @@ final class RuntimePlan {
       const ListEquality<OpenVPNRuntime>().equals(openVPN, other.openVPN) &&
       autoReconnect == other.autoReconnect &&
       logLevel == other.logLevel &&
-      overrideSystemDNS == other.overrideSystemDNS;
+      overrideSystemDNS == other.overrideSystemDNS &&
+      probeURL == other.probeURL &&
+      const MapEquality<String, GroupPolicy>().equals(
+        groupPolicies,
+        other.groupPolicies,
+      );
 
   @override
   int get hashCode => Object.hash(
@@ -84,6 +117,8 @@ final class RuntimePlan {
     autoReconnect,
     logLevel,
     overrideSystemDNS,
+    probeURL,
+    const MapEquality<String, GroupPolicy>().hash(groupPolicies),
   );
 }
 
@@ -247,4 +282,11 @@ Map<String, String> _stringMap(Object? value, String name) {
     if (item is! String) throw FormatException('$name.$key must be a string');
     return MapEntry(key, item);
   });
+}
+
+Map<String, GroupPolicy> _groupPolicyMap(Object? value, String name) {
+  if (value is! Map<String, Object?>) {
+    throw FormatException('$name must be an object');
+  }
+  return value.map((key, item) => MapEntry(key, GroupPolicy.fromJson(item)));
 }

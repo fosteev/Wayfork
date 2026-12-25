@@ -56,7 +56,7 @@ actor Supervisor {
     func bootstrap() async {
         startEventPump()
         await prober.setTunnelSource { [weak self] in await self?.probeTargets() ?? [] }
-        await prober.setGroupSource { [weak self] in await self?.firstLiveGroups() ?? [:] }
+        await prober.setGroupSource { [weak self] in await self?.managedGroups() ?? [:] }
         await resolver.restoreLeftover()
         await killLeftovers()
         wipeRunDirectory()
@@ -246,11 +246,17 @@ actor Supervisor {
         }
     }
 
-    /// *First live* groups of the plan with their members, for the prober's switch (F16).
-    private func firstLiveGroups() -> [String: [String]] {
+    /// Routed groups of the plan with their effective policies and ordered members,
+    /// for the prober's switch (F16).
+    private func managedGroups() -> [String: LatencyProber.ManagedGroup] {
         guard let plan else { return [:] }
-        return plan.singBox.groupOutbounds.filter { $0.value.policy == .selector }
-            .mapValues(\.members)
+        let policies = plan.effectiveGroupPolicies
+        var result: [String: LatencyProber.ManagedGroup] = [:]
+        for (id, outbound) in plan.singBox.groupOutbounds {
+            guard let policy = policies[id] else { continue }
+            result[id] = LatencyProber.ManagedGroup(policy: policy, members: outbound.members)
+        }
+        return result
     }
 
     func diagnostics() async -> DaemonDiagnostics {
@@ -331,9 +337,10 @@ actor Supervisor {
                 if actions.singBox == .restart {
                     await engine.stop()
                 }
-                // Publish the plan before `engine.start()` so the prober's initial round
-                // sees the new routed tunnels and groups immediately.
+                // Publish the plan and probeURL before `engine.start()` so the prober's initial
+                // round sees the new routed tunnels, groups, and probe endpoint immediately.
                 self.plan = plan
+                await prober.setProbeURL(plan.probeURL)
                 status.proxyPortInUse = []
                 do throws(DaemonError) {
                     try await engine.start()
@@ -389,6 +396,8 @@ actor Supervisor {
         }
 
         self.plan = plan
+        // Live update when sing-box did not restart (idempotent if already set above).
+        await prober.setProbeURL(plan.probeURL)
         status.planHash = plan.planHash
         await sampler.setPlan(planHash: plan.planHash, generation: applyGeneration)
         await hub.setStatus(status)

@@ -15,6 +15,7 @@ import 'package:wayfork/core/app/feature_text.dart';
 import 'package:wayfork/core/app/status_text.dart';
 import 'package:wayfork/core/ipc/payloads.dart';
 import 'package:wayfork/core/model/settings.dart';
+import 'package:wayfork/core/support/probe_url_validation.dart';
 
 /// General (docs/design/prototype/windows.html, board 6): the settings of the
 /// macOS General pane retitled for Windows — "Launch at login" becomes
@@ -50,12 +51,20 @@ class _GeneralPageState extends State<GeneralPage> {
   final _dns = TextEditingController();
   final _dnsFocus = FocusNode();
   String? _dnsError;
+  final _probeURL = TextEditingController();
+  final _probeURLFocus = FocusNode();
+  String? _probeURLError;
+  String? _lastProbeURL;
   bool _loaded = false;
 
   /// Which resolver mode the radio group shows. Kept here rather than derived
   /// from the settings: picking *Custom* has to enable the field before there
   /// are any servers to store.
   bool _customDNS = false;
+
+  /// Which probe mode the radio group shows. Kept here so switching to
+  /// *Custom* enables the field before a valid HTTPS URL is committed.
+  bool _useCustomProbeURL = false;
 
   /// The last `AppNavigator.diagnosticsToken` this page acted on: the tray and
   /// the alert button land here and expect the sheet to be open.
@@ -74,22 +83,36 @@ class _GeneralPageState extends State<GeneralPage> {
         );
       }
     }
-    if (_loaded) return;
-    _loaded = true;
-    final directDNS = AppScope.of(context).settings.directDNS;
-    if (directDNS case DirectDNSCustom(:final servers)) {
-      _customDNS = true;
-      _dns.text = servers.join(', ');
+    final settings = AppScope.of(context).settings;
+    if (!_loaded) {
+      _loaded = true;
+      final directDNS = settings.directDNS;
+      if (directDNS case DirectDNSCustom(:final servers)) {
+        _customDNS = true;
+        _dns.text = servers.join(', ');
+      }
+      _syncProbeURL(settings.probeURL);
+      _dnsFocus.addListener(() {
+        if (!_dnsFocus.hasFocus) _commitDNS();
+      });
+      _probeURLFocus.addListener(() {
+        if (!_probeURLFocus.hasFocus && _useCustomProbeURL) {
+          _commitProbeURL();
+        }
+      });
+      return;
     }
-    _dnsFocus.addListener(() {
-      if (!_dnsFocus.hasFocus) _commitDNS();
-    });
+    if (settings.probeURL != _lastProbeURL) {
+      _syncProbeURL(settings.probeURL);
+    }
   }
 
   @override
   void dispose() {
     _dns.dispose();
     _dnsFocus.dispose();
+    _probeURL.dispose();
+    _probeURLFocus.dispose();
     super.dispose();
   }
 
@@ -137,6 +160,48 @@ class _GeneralPageState extends State<GeneralPage> {
           (settings) => settings.copyWith(directDNS: const DirectDNSSystem()),
         ),
       );
+    }
+  }
+
+  void _syncProbeURL(String? value) {
+    _lastProbeURL = value;
+    if (value != null) {
+      _useCustomProbeURL = true;
+      _probeURL.text = value;
+    } else {
+      _useCustomProbeURL = false;
+      _probeURL.text = '';
+    }
+    _probeURLError = null;
+  }
+
+  void _commitProbeURL() {
+    if (!_useCustomProbeURL) return;
+    switch (ProbeURLValidation.validate(_probeURL.text)) {
+      case ProbeURLValid(:final value):
+        _probeURL.text = value;
+        setState(() => _probeURLError = null);
+        if (_model.settings.probeURL != value) {
+          _lastProbeURL = value;
+          unawaited(_set((settings) => settings.copyWith(probeURL: value)));
+        }
+      case ProbeURLInvalid(:final error):
+        setState(() => _probeURLError = error.description);
+    }
+  }
+
+  void _setUseCustomProbeURL(bool custom) {
+    if (!custom) {
+      setState(() {
+        _useCustomProbeURL = false;
+        _probeURLError = null;
+      });
+      if (_model.settings.probeURL != null) {
+        _lastProbeURL = null;
+        unawaited(_set((settings) => settings.copyWith(clearProbeURL: true)));
+      }
+    } else {
+      setState(() => _useCustomProbeURL = true);
     }
   }
 
@@ -291,6 +356,49 @@ class _GeneralPageState extends State<GeneralPage> {
                                   settings.copyWith(notifyOnTunnelFailure: on),
                             ),
                           ),
+                        ),
+                      ),
+                      _SettingRow(
+                        label: 'Tunnel check',
+                        hint: _useCustomProbeURL
+                            ? null
+                            : 'Cloudflare, with Google as fallback.',
+                        child: Row(
+                          children: [
+                            RadioGroup<bool>(
+                              groupValue: _useCustomProbeURL,
+                              onChanged: (custom) =>
+                                  _setUseCustomProbeURL(custom ?? false),
+                              child: const Row(
+                                children: [
+                                  RadioButton(
+                                    value: false,
+                                    content: Text('Default'),
+                                  ),
+                                  SizedBox(width: 14),
+                                  RadioButton(
+                                    value: true,
+                                    content: Text('Custom'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            SizedBox(
+                              width: 240,
+                              child: FieldWithError(
+                                error: _probeURLError,
+                                child: TextBox(
+                                  controller: _probeURL,
+                                  focusNode: _probeURLFocus,
+                                  enabled: _useCustomProbeURL,
+                                  placeholder:
+                                      'https://example.com/generate_204',
+                                  onSubmitted: (_) => _commitProbeURL(),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],

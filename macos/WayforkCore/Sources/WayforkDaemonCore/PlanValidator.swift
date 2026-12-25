@@ -99,6 +99,16 @@ public enum PlanValidator {
             }
         }
         try validateXray(plan.xray)
+        if let probeURL = plan.probeURL,
+            case .failure(let error) = ProbeURLValidation.validate(probeURL)
+        {
+            throw .planInvalid(reason: "probeURL is invalid: \(error.description)")
+        }
+        for id in plan.groupPolicies.keys.sorted() {
+            guard isTunnelID(id) else {
+                throw .planInvalid(reason: "groupPolicies key \"\(id)\" is not a lowercase UUID")
+            }
+        }
     }
 
     /// One `xray` process per XHTTP tunnel: lowercase-UUID ids, a loopback port from the

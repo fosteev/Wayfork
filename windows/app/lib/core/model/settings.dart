@@ -99,6 +99,7 @@ final class Settings {
     this.logLevel = LogLevel.info,
     this.logRetentionDays = 7,
     this.blockList = const BlockListSettings(),
+    this.probeURL,
   });
 
   factory Settings.fromJson(Map<String, Object?> json) => Settings(
@@ -117,6 +118,7 @@ final class Settings {
     blockList: json['blockList'] == null
         ? const BlockListSettings()
         : BlockListSettings.fromJson(_map(json['blockList'], 'blockList')),
+    probeURL: json['probeURL'] == null ? null : _string(json['probeURL']),
   );
 
   final bool launchAtLogin;
@@ -131,8 +133,11 @@ final class Settings {
   /// F18: block ads and trackers, with the sites the list gets wrong.
   final BlockListSettings blockList;
 
-  /// `blockList` is written only when it differs from the default, so a store
-  /// without it is byte-identical to one written before F18.
+  /// Optional custom HTTPS probe URL; null uses Cloudflare primary + Google fallback.
+  final String? probeURL;
+
+  /// `blockList` and `probeURL` are written only when non-default, so a store
+  /// without them stays byte-identical to earlier schemas.
   Map<String, Object?> toJson() => {
     'launchAtLogin': launchAtLogin,
     'connectOnLaunch': connectOnLaunch,
@@ -143,6 +148,7 @@ final class Settings {
     'logLevel': logLevel.jsonValue,
     'logRetentionDays': logRetentionDays,
     if (blockList != const BlockListSettings()) 'blockList': blockList.toJson(),
+    if (probeURL != null) 'probeURL': probeURL,
   };
 
   Settings copyWith({
@@ -155,6 +161,8 @@ final class Settings {
     LogLevel? logLevel,
     int? logRetentionDays,
     BlockListSettings? blockList,
+    String? probeURL,
+    bool clearProbeURL = false,
   }) => Settings(
     launchAtLogin: launchAtLogin ?? this.launchAtLogin,
     connectOnLaunch: connectOnLaunch ?? this.connectOnLaunch,
@@ -165,6 +173,7 @@ final class Settings {
     logLevel: logLevel ?? this.logLevel,
     logRetentionDays: logRetentionDays ?? this.logRetentionDays,
     blockList: blockList ?? this.blockList,
+    probeURL: clearProbeURL ? null : (probeURL ?? this.probeURL),
   );
 
   @override
@@ -178,7 +187,8 @@ final class Settings {
       overrideSystemDNS == other.overrideSystemDNS &&
       logLevel == other.logLevel &&
       logRetentionDays == other.logRetentionDays &&
-      blockList == other.blockList;
+      blockList == other.blockList &&
+      probeURL == other.probeURL;
 
   @override
   int get hashCode => Object.hash(
@@ -191,6 +201,7 @@ final class Settings {
     logLevel,
     logRetentionDays,
     blockList,
+    probeURL,
   );
 }
 

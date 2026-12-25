@@ -343,3 +343,143 @@ func explicitStore(_ input: Store) -> Store {
     }
     return store
 }
+
+// MARK: - Issue #8: probeURL & groupPolicies
+
+@Test func settingsProbeURLOmitsWhenNilAndRoundTripsExport() throws {
+    let defaultSettings = Settings()
+    let defaultJSON = String(
+        decoding: try JSONCoding.compactEncoder.encode(defaultSettings), as: UTF8.self)
+    #expect(!defaultJSON.contains("probeURL"))
+    #expect(
+        try JSONCoding.decoder.decode(Settings.self, from: Data(defaultJSON.utf8)).probeURL == nil)
+
+    var store = Fixtures.store()
+    store.settings.probeURL = "https://probe.example/204"
+    let doc = ExportDocument(
+        exportedAt: Fixtures.date,
+        includesSecrets: false,
+        tunnels: store.tunnels.map { ExportedTunnel(tunnel: $0) },
+        rules: store.rules,
+        settings: store.settings)
+    let encoded = try doc.encode()
+    #expect(String(decoding: encoded, as: UTF8.self).contains("\"probeURL\""))
+    let decoded = try ExportDocument.decode(encoded)
+    #expect(decoded.settings.probeURL == "https://probe.example/204")
+}
+
+@Test func probeURLValidationAcceptsAndRejectsExpectedInputs() {
+    let validCases: [(String, String)] = [
+        ("https://probe.example/generate_204", "https://probe.example/generate_204"),
+        ("  HTTPS://Probe.Example/Path?a=B&c=1  ", "https://Probe.Example/Path?a=B&c=1"),
+        ("https://192.168.1.10/204", "https://192.168.1.10/204"),
+        ("https://10.0.0.1:8443/check", "https://10.0.0.1:8443/check"),
+        ("https://[::1]/204", "https://[::1]/204"),
+        (
+            "https://[2001:db8::1]:443/generate_204?x=1",
+            "https://[2001:db8::1]:443/generate_204?x=1"
+        ),
+        ("https://example.com:1/", "https://example.com:1/"),
+        ("https://example.com:65535", "https://example.com:65535"),
+    ]
+    for (input, expected) in validCases {
+        #expect(
+            ProbeURLValidation.validate(input) == .success(expected),
+            "Expected valid: \(input)")
+    }
+
+    let maxValid =
+        "https://a.example/" + String(repeating: "p", count: 256 - "https://a.example/".utf8.count)
+    #expect(maxValid.utf8.count == 256)
+    #expect(ProbeURLValidation.validate(maxValid) == .success(maxValid))
+
+    let rejectedCases: [String] = [
+        "",
+        "   ",
+        "http://example.com/generate_204",
+        "file:///etc/passwd",
+        "ftp://example.com/",
+        "example.com/generate_204",
+        "https://",
+        "https:///generate_204",
+        "https://:443/generate_204",
+        "https://example.com:/",
+        "https://example.com:0/",
+        "https://example.com:65536/",
+        "https://example.com:abc/",
+        "https://user@example.com/204",
+        "https://user:pass@example.com/204",
+        "https://example.com/204#frag",
+        "https://example.com/204#",
+        "https://example.com/a b",
+        "https://example.com/\tfoo",
+        "https://example.com/\u{00}foo",
+        "https://example.com/\u{1f}foo",
+        "https://example.com/\u{7f}foo",
+        "https://::1/204",
+        "https://[]/204",
+        "https://[not-ipv6]/204",
+        "https://a.example/"
+            + String(repeating: "p", count: 256 - "https://a.example/".utf8.count + 1),
+    ]
+    for input in rejectedCases {
+        if case .success(let normalized) = ProbeURLValidation.validate(input) {
+            Issue.record("Expected rejection for \(input.debugDescription), got \(normalized)")
+        }
+    }
+}
+
+@Test func runtimePlanProbeURLAndGroupPoliciesContract() throws {
+    let base = RuntimePlan(singBox: SingBoxPlan(config: "{}", ruleSets: [:]), openVPN: [])
+    let baseJSON = String(decoding: try XPCCodec.encode(base), as: UTF8.self)
+    #expect(!baseJSON.contains("probeURL"))
+    #expect(!baseJSON.contains("groupPolicies"))
+
+    // Backward-compatible decode when both fields are absent.
+    let decodedBase = try XPCCodec.decode(RuntimePlan.self, from: Data(baseJSON.utf8))
+    #expect(decodedBase.probeURL == nil)
+    #expect(decodedBase.groupPolicies.isEmpty)
+
+    // Empty probeURL / groupPolicies are omitted on encode and excluded from planHash.
+    let emptyFields = RuntimePlan(
+        singBox: SingBoxPlan(config: "{}", ruleSets: [:]),
+        openVPN: [],
+        probeURL: "",
+        groupPolicies: [:])
+    let emptyJSON = String(decoding: try XPCCodec.encode(emptyFields), as: UTF8.self)
+    #expect(!emptyJSON.contains("probeURL"))
+    #expect(!emptyJSON.contains("groupPolicies"))
+    #expect(emptyFields.planHash == base.planHash)
+
+    // Shared cross-client minimal test vector (pinned across Swift, Go, and Dart).
+    let g1 = "11111111-1111-1111-1111-111111111111"
+    let g2 = "22222222-2222-2222-2222-222222222222"
+    let vectorPlan = RuntimePlan(
+        singBox: SingBoxPlan(config: "{}", ruleSets: [:]),
+        openVPN: [],
+        xray: [],
+        overrideSystemDNS: true,
+        probeURL: "https://probe.example/204",
+        groupPolicies: [g2: .firstLive, g1: .fastest])
+    #expect(
+        vectorPlan.planHash
+            == "9592e5a5405ad2df23cd0cb35b7e02c51c4bd170dea43e7f7ec25bf28c6cd724")
+    #expect(vectorPlan.planHash != base.planHash)
+
+    // Effective policy resolution falls back to legacy singBox.groupOutbounds types.
+    let groupConfig = """
+        {"outbounds":[
+          {"type":"urltest","tag":"g-\(g1)","outbounds":["t-one"]},
+          {"type":"selector","tag":"g-\(g2)","outbounds":["t-one"]}
+        ]}
+        """
+    let legacyPlan = RuntimePlan(
+        singBox: SingBoxPlan(config: groupConfig, ruleSets: [:]), openVPN: [])
+    #expect(legacyPlan.effectiveGroupPolicies == [g1: .fastest, g2: .firstLive])
+
+    let overridePlan = RuntimePlan(
+        singBox: SingBoxPlan(config: groupConfig, ruleSets: [:]),
+        openVPN: [],
+        groupPolicies: [g2: .fastest])
+    #expect(overridePlan.effectiveGroupPolicies == [g1: .fastest, g2: .fastest])
+}

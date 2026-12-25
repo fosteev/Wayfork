@@ -263,6 +263,114 @@ func TestFailedConnectionsBlockListShapeIsUnverified(t *testing.T) {
 	}
 }
 
+func TestWantedFastestMember(t *testing.T) {
+	order := []string{"a", "b", "c"}
+	if got := WantedFastestMember(order, map[string]int{"a": 100, "b": 40, "c": 40}, "", 50); got != "b" {
+		t.Fatalf("tie should break by order: got %q, want b", got)
+	}
+	// Exact tolerance boundary (90 - 40 == 50) keeps current.
+	if got := WantedFastestMember(order, map[string]int{"a": 90, "b": 40}, "a", 50); got != "a" {
+		t.Fatalf("exact tolerance should keep current: got %q, want a", got)
+	}
+	// Beyond tolerance (91 - 40 == 51) switches to best.
+	if got := WantedFastestMember(order, map[string]int{"a": 91, "b": 40}, "a", 50); got != "b" {
+		t.Fatalf("beyond tolerance should switch: got %q, want b", got)
+	}
+	// Current removed from order or not live does not block switching.
+	if got := WantedFastestMember([]string{"b", "c"}, map[string]int{"a": 40, "b": 60}, "a", 50); got != "b" {
+		t.Fatalf("current outside order must not be kept: got %q, want b", got)
+	}
+	if got := WantedFastestMember(order, map[string]int{}, "a", 50); got != "" {
+		t.Fatalf("no live member should return empty, got %q", got)
+	}
+}
+
+func TestProbeFallbackTrackerAndLatencySync(t *testing.T) {
+	tracker := NewLatencyTracker()
+	t0 := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+
+	if order := tracker.EndpointOrder("a", t0); order != [2]ProbeEndpoint{ProbeEndpointPrimary, ProbeEndpointFallback} {
+		t.Fatalf("initial order = %v", order)
+	}
+	if got := tracker.fallback.AttemptOrder("a", "https://custom.example/204", t0); len(got) != 1 || got[0] != "https://custom.example/204" {
+		t.Fatalf("custom attempt order = %v", got)
+	}
+
+	// Primary fails, fallback succeeds -> switchedToFallback and 300s sticky window.
+	if tr := tracker.RecordFallback("a", ProbeEndpointFallback, true, t0); tr != FallbackSwitchedToFallback {
+		t.Fatalf("first fallback transition = %v", tr)
+	}
+	if ep, ok := tracker.LastEndpoint("a"); !ok || ep != ProbeEndpointFallback {
+		t.Fatalf("last endpoint = %v, %v", ep, ok)
+	}
+	if order := tracker.EndpointOrder("a", t0.Add(299*time.Second)); order != [2]ProbeEndpoint{ProbeEndpointFallback, ProbeEndpointPrimary} {
+		t.Fatalf("sticky order = %v", order)
+	}
+	// Fallback answering while sticky does not repeat the transition log.
+	if tr := tracker.RecordFallback("a", ProbeEndpointFallback, false, t0.Add(10*time.Second)); tr != FallbackTransitionNone {
+		t.Fatalf("steady sticky transition = %v", tr)
+	}
+
+	// Sticky expires at t0+300s -> primary tried first; primary success emits returnedToPrimary.
+	tExp := t0.Add(time.Duration(ProbeFallbackStickySeconds) * time.Second)
+	if order := tracker.EndpointOrder("a", tExp); order != [2]ProbeEndpoint{ProbeEndpointPrimary, ProbeEndpointFallback} {
+		t.Fatalf("expired order = %v", order)
+	}
+	if tr := tracker.RecordFallback("a", ProbeEndpointPrimary, false, tExp); tr != FallbackReturnedToPrimary {
+		t.Fatalf("recovery transition = %v", tr)
+	}
+
+	// Both fail clears sticky and last endpoint so recovery tries primary first.
+	tracker.RecordFallback("a", ProbeEndpointFallback, true, tExp)
+	if tr := tracker.RecordFallback("a", "", true, tExp.Add(time.Second)); tr != FallbackTransitionNone {
+		t.Fatalf("both-fail transition = %v", tr)
+	}
+	if _, ok := tracker.LastEndpoint("a"); ok {
+		t.Fatal("both-fail must clear lastEndpoint")
+	}
+	if order := tracker.EndpointOrder("a", tExp.Add(2*time.Second)); order != [2]ProbeEndpoint{ProbeEndpointPrimary, ProbeEndpointFallback} {
+		t.Fatalf("order after both-fail = %v", order)
+	}
+
+	// ResetStreak clears fallback state even without a sample entry; Retain & Clear stay in sync.
+	tracker.RecordFallback("ghost", ProbeEndpointFallback, true, tExp)
+	tracker.ResetStreak("ghost")
+	if order := tracker.EndpointOrder("ghost", tExp.Add(time.Second)); order[0] != ProbeEndpointPrimary {
+		t.Fatal("ResetStreak must clear sticky fallback")
+	}
+	tracker.RecordFallback("keep", ProbeEndpointFallback, true, tExp)
+	tracker.RecordFallback("drop", ProbeEndpointFallback, true, tExp)
+	tracker.Retain(map[string]bool{"keep": true})
+	if tracker.EndpointOrder("drop", tExp.Add(time.Second))[0] != ProbeEndpointPrimary ||
+		tracker.EndpointOrder("keep", tExp.Add(time.Second))[0] != ProbeEndpointFallback {
+		t.Fatal("Retain did not sync fallback state")
+	}
+	tracker.Clear()
+	if tracker.EndpointOrder("keep", tExp.Add(time.Second))[0] != ProbeEndpointPrimary {
+		t.Fatal("Clear did not clear fallback state")
+	}
+}
+
+func TestFailedConnectionsExitsSelectorGroupTag(t *testing.T) {
+	tracker := NewFailedConnections()
+	t0 := time.Date(2026, 9, 15, 12, 0, 0, 0, time.UTC)
+	lines := []struct {
+		level LogLevel
+		line  string
+	}{
+		{LogLevelInfo, "[81 0ms] inbound/tun[tun-in]: inbound connection to 198.18.0.10:443"},
+		{LogLevelInfo, "[81 1ms] outbound/selector[g-ccc]: outbound connection to api.example.com:443"},
+		{LogLevelInfo, "[81 3ms] connection: open connection to api.example.com:443 using outbound/selector[g-ccc]: dial tcp 203.0.113.6:443: i/o timeout"},
+	}
+	for i, entry := range lines {
+		tracker.Ingest(entry.line, entry.level, t0.Add(time.Duration(i)*time.Second))
+	}
+	got := tracker.Exits()["ccc"]
+	if got.Opened == nil || *got.Opened != 1 || got.Failed != 1 || got.LastFailure == nil || got.LastFailure.Kind != FailureNoAnswer {
+		t.Fatalf("ccc selector exit = %+v", got)
+	}
+}
+
 func TestFailedConnectionsExitsGroupTagMapsToGroupID(t *testing.T) {
 	// Not seen in the live log (roadmap risk): whether a group's outbound line names the
 	// group or the member it picked. Kept as the group's own tag until a live log with a
