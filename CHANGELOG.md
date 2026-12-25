@@ -6,6 +6,8 @@ All notable changes to Wayfork are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.15.0] — 2026-12-25
+
 ### Added
 
 - **Custom HTTPS probe URL (macOS & Windows)** ([#8](https://github.com/fosteev/Wayfork/issues/8)).
