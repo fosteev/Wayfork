@@ -51,7 +51,7 @@ func IPRuleSet(id string) string { return "rules-t-" + id + "-ip.json" }
 
 // IsTransient reports whether a runtime file is wiped during cleanup.
 func IsTransient(name string) bool {
-	return name != CacheFile && name != ResolverOverrideRecordFile && name != DriverRecordFile
+	return name != CacheFile && name != ResolverOverrideRecordFile && name != DriverRecordFile && !isBlockListFile(name)
 }
 
 // IsRuleSet reports whether name has the per-tunnel (or per-group, F16) rule-set file shape.

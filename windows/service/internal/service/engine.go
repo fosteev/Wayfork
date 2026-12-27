@@ -49,6 +49,9 @@ type SingBoxEngine struct {
 	closer  *ConnectionCloser
 	onState func(core.EngineState)
 
+	// blockLists keeps the list the config's block rule-set reads (F18).
+	blockLists *BlockLists
+
 	mu sync.Mutex
 	// Hash of the config the running (or last started) process was started with.
 	configHash string
@@ -217,6 +220,7 @@ func (e *SingBoxEngine) Check(ctx context.Context, config, hash string) *core.Da
 		return core.ErrInternal("cannot prepare clash api: " + err.Error())
 	}
 	candidate := e.env.RunPath(core.SingBoxConfig + ".check")
+	injected = e.useCurrentBlockList(injected)
 	if err := core.WriteStringAtomic(candidate, injected, 0o600); err != nil {
 		return core.ErrInternal("cannot write config: " + err.Error())
 	}

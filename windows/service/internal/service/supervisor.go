@@ -25,6 +25,8 @@ type Supervisor struct {
 	sampler  *TrafficSampler
 	resolver *ResolverOverride
 
+	blockLists *BlockLists
+
 	// opMu serializes apply/stop/reconnect; mu guards the fields below.
 	opMu            sync.Mutex
 	mu              sync.Mutex
@@ -45,6 +47,8 @@ func NewSupervisor(env Environment, hub *Hub, deps Dependencies) *Supervisor {
 	s := &Supervisor{env: env, hub: hub, deps: deps, sessions: map[string]*OpenVPNSession{}, status: core.StoppedStatus()}
 	s.sampler = NewTrafficSampler(hub, deps.Clock)
 	s.engine = NewSingBoxEngine(env, hub, deps, s.sampler, s.handleEngine)
+	s.blockLists = NewBlockLists(env, hub, deps)
+	s.engine.blockLists = s.blockLists
 	s.resolver = NewResolverOverride(env, hub, deps.Resolver, deps.Clock, s.handleResolver)
 	return s
 }

@@ -24,6 +24,7 @@ type fakeHandler struct {
 	connections core.ConnectionsSnapshot
 	explained   []core.ExplainQuery
 	probed      []core.ProbeRequest
+	daily       context.Context
 }
 
 func (h *fakeHandler) GetInfo(context.Context) core.DaemonInfo {
@@ -76,6 +77,21 @@ func (h *fakeHandler) Explain(_ context.Context, query core.ExplainQuery) core.E
 	h.explained = append(h.explained, query)
 	h.mu.Unlock()
 	return core.ExplainResult{Fallback: "direct", Note: core.ExplainNote}
+}
+
+func (h *fakeHandler) GetBlockList(context.Context) core.BlockListStatus {
+	return core.BlockListStatus{Available: true}
+}
+
+func (h *fakeHandler) UpdateBlockList(context.Context) core.BlockListUpdateResult {
+	return core.BlockListUpdateResult{Changed: true, Status: core.BlockListStatus{Available: true}}
+}
+
+func (h *fakeHandler) SetBlockListDaily(ctx context.Context, daily core.BlockListDaily) core.BlockListUpdateResult {
+	h.mu.Lock()
+	h.daily = ctx
+	h.mu.Unlock()
+	return core.BlockListUpdateResult{Changed: daily.Enabled}
 }
 
 func (h *fakeHandler) Probe(_ context.Context, request core.ProbeRequest) core.ProbeResult {
@@ -246,6 +262,50 @@ func TestPushesAndConcurrency(t *testing.T) {
 	<-served
 	if handler.unsubbed != 1 {
 		t.Errorf("unsubscribed %d times", handler.unsubbed)
+	}
+}
+
+// slowHandler's apply takes until the test releases it.
+type slowHandler struct {
+	fakeHandler
+	started, release chan struct{}
+	ended            error
+}
+
+func (h *slowHandler) Apply(ctx context.Context, _ core.RuntimePlan) core.ApplyResult {
+	close(h.started)
+	<-h.release
+	h.ended = ctx.Err()
+	return core.ApplySuccess()
+}
+
+// The daily block list update ends when the client disconnects, although a request in
+// flight is finished.
+func TestDisconnectEndsTheDailyUpdate(t *testing.T) {
+	handler := &slowHandler{started: make(chan struct{}), release: make(chan struct{})}
+	client, served, _ := startPair(t, handler)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	var result core.BlockListUpdateResult
+	if err := client.Call(ctx, MethodSetBlockListDaily, core.BlockListDaily{Enabled: true}, &result); err != nil || !result.Changed {
+		t.Fatalf("daily = %+v, %v", result, err)
+	}
+	if handler.daily.Err() != nil {
+		t.Fatal("ended while connected")
+	}
+	go client.Apply(ctx, core.RuntimePlan{Version: core.PlanVersion})
+	<-handler.started
+	client.Close()
+	select {
+	case <-handler.daily.Done():
+	case <-ctx.Done():
+		t.Fatal("goes on without the app")
+	}
+	close(handler.release)
+	<-served
+	if handler.ended != nil {
+		t.Errorf("apply: %v", handler.ended)
 	}
 }
 
