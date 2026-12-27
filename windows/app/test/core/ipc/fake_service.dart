@@ -113,6 +113,23 @@ final class FakeServiceConnection {
         service.probed.add(request);
         final reply = service.onProbe?.call(request) ?? service.probeResult;
         result = reply.toJson();
+      case 'getBlockList':
+        result = service.blockList;
+      case 'updateBlockList':
+        service.blockListUpdates += 1;
+        result = {
+          'changed': service.blockListError == null,
+          'error': ?service.blockListError,
+          'status': service.blockList,
+        };
+      case 'setBlockListDaily':
+        final params = message['params']! as Map<String, Object?>;
+        service.blockListDaily.add(params['enabled']! as bool);
+        result = {
+          'changed': false,
+          'error': ?service.blockListDailyError,
+          'status': service.blockList,
+        };
       default:
         _write({'id': id, 'error': 'unknown method $method'});
         return;
@@ -170,6 +187,15 @@ final class FakeService {
   void Function(RuntimePlan plan, FakeServiceConnection connection)? onApply;
   void Function(FakeServiceConnection connection)? onStop;
   ProbeResult Function(ProbeRequest request)? onProbe;
+
+  /// What `getBlockList` answers, and how `updateBlockList` goes.
+  Map<String, Object?> blockList = {'available': false};
+  String? blockListError;
+  int blockListUpdates = 0;
+
+  /// What `setBlockListDaily` was told, and why the update it ran failed.
+  final blockListDaily = <bool>[];
+  String? blockListDailyError;
 
   /// Tunnel ids `reconnect` accepts.
   final knownTunnelIDs = <String>{'a'};
