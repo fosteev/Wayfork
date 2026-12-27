@@ -6,6 +6,14 @@ All notable changes to Wayfork are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Block list updates (Windows).** Settings › General › Blocking gains *Update now* and
+  *Update the list daily* (on by default while blocking is on). The service downloads the
+  list, checks and compiles it, and swaps it in without restarting `sing-box`; when any
+  step fails, the current list stays. The daily update runs in the background while Wayfork
+  is open, also in the tray and while Off.
+
 ## [0.15.0] — 2026-12-25
 
 ### Added
