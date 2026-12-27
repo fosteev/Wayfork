@@ -49,6 +49,7 @@ import 'package:wayfork/core/links/proxy_link_parser.dart';
 import 'package:wayfork/core/vless/vless_uri_parser.dart';
 import 'package:wayfork/core/wireguard/wireguard_conf_parser.dart';
 
+part 'app_model_block_list.dart';
 part 'app_model_diagnostics.dart';
 part 'app_model_exits.dart';
 part 'app_model_features.dart';
@@ -155,6 +156,11 @@ final class AppModel extends ChangeNotifier {
   final RuleListPreferences listPreferences;
   ListRouteUndo? _listUndo;
   Timer? _listUndoTimer;
+
+  // Block list (F18): what the service reported and the update in progress.
+  BlockListInfo? _serviceBlockList;
+  bool _updatingBlockList = false;
+  String? _blockListError;
   int _listRouteRevision = 0;
   ListRouteUndo? get listRouteUndo => _listUndo;
 
@@ -815,6 +821,7 @@ final class AppModel extends ChangeNotifier {
       );
     }
     _handleStatus(status);
+    unawaited(syncBlockList());
     final engine = status.engine;
     final running =
         engine is EngineStateRunning || engine is EngineStateStarting;
@@ -1101,12 +1108,15 @@ final class AppModel extends ChangeNotifier {
       _listUndoTimer?.cancel();
       _listUndo = null;
     }
+    final blockListChanged =
+        changed.settings.blockList != _store.settings.blockList;
     _store = changed;
     if (!_persistenceDisabled) _repository.save(changed);
     if (tunnelsChanged) await recomputeMissingSecrets();
     logs.minimumLevel = changed.settings.logLevel;
     secretsChanged();
     notifyListeners();
+    if (blockListChanged) unawaited(syncBlockList());
   }
 
   /// F10 on Windows: an app rule whose `.exe` moved to a new versioned build

@@ -148,7 +148,7 @@ extension AppModelFeatures on AppModel {
 
   /// What this build ships (`rulesets\block-ads.srs` + sidecar next to the
   /// install directory).
-  BlockListInfo get blockList {
+  BlockListInfo get _installedBlockList {
     final listPath = WayforkPlatform.windows.blockListPath(installDir);
     if (!File(listPath).existsSync()) return BlockListInfo.missing;
     final sidecar = File(

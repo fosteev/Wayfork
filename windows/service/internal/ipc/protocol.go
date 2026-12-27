@@ -36,6 +36,9 @@ const (
 	MethodGetConnections     = "getConnections"
 	MethodExplain            = "explain"
 	MethodProbe              = "probe"
+	MethodGetBlockList       = "getBlockList"
+	MethodUpdateBlockList    = "updateBlockList"
+	MethodSetBlockListDaily  = "setBlockListDaily"
 )
 
 // Events the service pushes (the macOS WayforkClientXPC methods, plus the hello).
@@ -101,6 +104,14 @@ type Handler interface {
 	Explain(ctx context.Context, query core.ExplainQuery) core.ExplainResult
 	// Probe sends one on-demand HTTPS delay probe through the requested outbound (F14 / L2).
 	Probe(ctx context.Context, request core.ProbeRequest) core.ProbeResult
+	// GetBlockList describes the block list in use (F18).
+	GetBlockList(ctx context.Context) core.BlockListStatus
+	// UpdateBlockList downloads a newer block list from the service's own fixed URL.
+	UpdateBlockList(ctx context.Context) core.BlockListUpdateResult
+	// SetBlockListDaily turns the daily update on or off and answers the list in use, after
+	// an update if one was due. ctx ends when the client disconnects, and the daily update
+	// with it.
+	SetBlockListDaily(ctx context.Context, daily core.BlockListDaily) core.BlockListUpdateResult
 	// Subscribe registers the connection's sink for pushes until Unsubscribe.
 	Subscribe(ctx context.Context, sink Sink) core.ApplyResult
 	Unsubscribe(sink Sink)
