@@ -6,6 +6,12 @@ All notable changes to Wayfork are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Fastest groups (macOS & Windows)** ([#8](https://github.com/fosteev/Wayfork/issues/8)).
+  When tunnels cannot reach a common probe endpoint, Wayfork keeps the current tunnel
+  if available and otherwise picks the first reachable member in group order.
+
 ## [0.15.0] — 2026-12-25
 
 ### Added

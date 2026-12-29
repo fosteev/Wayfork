@@ -272,15 +272,15 @@ actor LatencyProber {
                     }
                 }
                 guard !groupLatencies.isEmpty else { continue }
-                var comparisonMs = groupLatencies
+                var sameEndpoint = true
                 if customURL == nil {
-                    let endpoints = groupLatencies.keys.compactMap {
-                        tracker.fallback.lastEndpoint[$0]
-                    }
-                    if endpoints.contains(.primary) && endpoints.contains(.fallback) {
+                    let endpoints = tracker.fallback.lastEndpoint
+                    sameEndpoint = groupLatencies.keys.allSatisfy { endpoints[$0] != nil }
+                    if sameEndpoint,
+                        groupLatencies.keys.contains(where: { endpoints[$0] == .fallback })
+                    {
                         for member in group.members {
-                            guard let ms = groupLatencies[member],
-                                tracker.fallback.lastEndpoint[member] == .primary
+                            guard groupLatencies[member] != nil, endpoints[member] == .primary
                             else { continue }
                             let fallbackMs: Int?
                             if let cached = alignedFallbackCache[member] {
@@ -296,7 +296,11 @@ actor LatencyProber {
                                 alignedFallbackCache[member] = measured
                                 fallbackMs = measured
                             }
-                            comparisonMs[member] = fallbackMs ?? ms
+                            guard let fallbackMs else {
+                                sameEndpoint = false
+                                break
+                            }
+                            groupLatencies[member] = fallbackMs
                         }
                     }
                 }
@@ -306,8 +310,9 @@ actor LatencyProber {
                 guard
                     let selected = GroupSelection.wantedFastestMember(
                         order: group.members,
-                        latencies: comparisonMs,
+                        latencies: groupLatencies,
                         current: currentID,
+                        sameEndpoint: sameEndpoint,
                         tolerance: LatencyProbe.fastestTolerance)
                 else { continue }
                 let wantedTag = Tunnel.outboundTagPrefix + selected

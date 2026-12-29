@@ -14,13 +14,19 @@ public enum GroupSelection {
 
     /// *Fastest* (D7): the live member with the lowest latency (ties broken by `order`);
     /// keeps `current` when it is still in `order`, live, and within `tolerance` ms
-    /// (inclusive) of the best. nil when no member has a latency.
+    /// (inclusive) of the best. Without a common endpoint, use reachability alone.
+    /// nil when no member has a latency.
     public static func wantedFastestMember(
         order: [String],
         latencies: [String: Int],
         current: String?,
+        sameEndpoint: Bool = true,
         tolerance: Int = LatencyProbe.fastestTolerance
     ) -> String? {
+        guard sameEndpoint else {
+            if let current, latencies[current] != nil, order.contains(current) { return current }
+            return order.first { latencies[$0] != nil }
+        }
         var bestID: String?
         var bestMs = Int.max
         for id in order {

@@ -1266,7 +1266,9 @@ Design in [02-ux.md](02-ux.md) § Variant C, [01-data-model.md](01-data-model.md
   `urltest` remains accepted in old-plan fallback and log parsers); the daemon-side
   `PUT /proxies/g-<id>` steering for both policies lives next to the prober in
   `internal/core` / `internal/service/prober.go` (50 ms hysteresis and mixed-endpoint
-  alignment for `fastest`). The group's `localProxy` and `groupID` on rules use the same
+  alignment for `fastest`). [Group selection](05-daemon.md#group-selection-f16) also
+  governs failover when members cannot reach a common probe endpoint.
+  The group's `localProxy` and `groupID` on rules use the same
   JSON keys as Swift — the export must round-trip both ways.
 - **Local proxy (WM14)**: `mixed` on `127.0.0.1` needs no firewall rule (loopback is
   exempt) and no elevation; the copy button copies `socks5h://127.0.0.1:<port>` as on

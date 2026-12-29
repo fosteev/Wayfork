@@ -134,6 +134,28 @@ import WayforkCore
             == nil)
 }
 
+@Test func fastestKeepsLiveMemberOrFailsOverInOrderWithoutACommonEndpoint() {
+    let ms = ["a": 20, "b": 120]
+    // Either member can be current. The 100 ms difference spans two endpoints.
+    for current in ["a", "b"] {
+        #expect(
+            GroupSelection.wantedFastestMember(
+                order: ["a", "b"], latencies: ms, current: current, sameEndpoint: false)
+                == current)
+    }
+    #expect(
+        GroupSelection.wantedFastestMember(
+            order: ["down", "b", "a"], latencies: ms, current: "down", sameEndpoint: false)
+            == "b")
+    #expect(
+        GroupSelection.wantedFastestMember(
+            order: ["down", "b"], latencies: ms, current: "a", sameEndpoint: false)
+            == "b")
+    #expect(
+        GroupSelection.wantedFastestMember(
+            order: ["a", "b"], latencies: [:], current: nil, sameEndpoint: false) == nil)
+}
+
 @Test func probeFallbackTrackerFollowsStickyAndRecoveryRules() {
     var fallback = ProbeFallbackTracker()
     let t0 = Date(timeIntervalSince1970: 1_000_000)

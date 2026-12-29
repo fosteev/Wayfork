@@ -513,8 +513,9 @@ route rule, the same fake-ip DNS rule, and — when it is the default exit — t
   probe round the prober picks the live member with the lowest latency (ties broken by
   member order), only switching when another member is faster by more than 50 ms
   (hysteresis against flapping). In default mode, if live members succeeded on mixed
-  endpoints (some primary, some fallback), primary-measured members are re-probed once
-  against the fallback URL so the comparison stays apples-to-apples.
+  endpoints (some primary, some fallback), primary-measured members are re-probed at most once
+  against the fallback URL. If any live member lacks a comparable result, keep the
+  current member if live, otherwise use the first live member in group order.
   `interrupt_exist_connections: false`: a connection stays on the member it started on;
   when that member dies the connection is dead anyway and the next one takes the new
   choice.

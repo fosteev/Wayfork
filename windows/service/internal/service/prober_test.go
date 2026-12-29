@@ -375,6 +375,7 @@ func TestLatencyProberFastestHysteresisAndMixedAlignment(t *testing.T) {
 		aFallbackMs    = 160
 		bFallbackMs    = 80
 		aPrimaryFail   = false
+		aFallbackFail  = false
 		bPrimaryFail   = true
 	)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -395,6 +396,10 @@ func TestLatencyProberFastestHysteresisAndMixedAlignment(t *testing.T) {
 				}
 				if target == core.ProbeFallbackURL {
 					alignmentCalls++
+					if aFallbackFail {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
 					fmt.Fprintf(w, `{"delay":%d}`, aFallbackMs)
 					return
 				}
@@ -464,6 +469,17 @@ func TestLatencyProberFastestHysteresisAndMixedAlignment(t *testing.T) {
 		t.Fatalf("alignment probe mutated tracker for a: %+v", sampleA)
 	}
 
+	// Retry clears a's endpoint but keeps its 20 ms sample. A startup round
+	// must not rank that sample against b's 80 ms fallback.
+	prober.Retry("a")
+	prober.round(ctx, endpoint, 0, true)
+	mu.Lock()
+	gotPuts = append([]string(nil), puts...)
+	mu.Unlock()
+	if len(gotPuts) != 0 {
+		t.Fatalf("switched with an unknown probe endpoint: %v", gotPuts)
+	}
+
 	// Round 2 (both fallback, within tolerance): a=40ms, b=80ms (delta=40 <= 50) -> keep t-b.
 	mu.Lock()
 	aFallbackMs = 40
@@ -489,5 +505,34 @@ func TestLatencyProberFastestHysteresisAndMixedAlignment(t *testing.T) {
 	mu.Unlock()
 	if len(gotPuts) != 1 || gotPuts[0] != "t-a" {
 		t.Fatalf("expected switch to t-a beyond 50ms, got %v", gotPuts)
+	}
+
+	// Only a reaches primary and only b reaches fallback. Neither latency can win.
+	for _, tc := range []struct {
+		current string
+		a, b    int
+		wantPut string
+	}{
+		{"t-b", 20, 120, ""},
+		{"t-a", 120, 20, ""},
+		{"t-gone", 120, 20, "t-a"}, // No live current: use group order.
+	} {
+		mu.Lock()
+		current, puts, alignmentCalls = tc.current, nil, 0
+		aPrimaryFail, aFallbackFail = false, true
+		aPrimaryMs, bFallbackMs = tc.a, tc.b
+		mu.Unlock()
+		prober.Retry("a")
+		clock.Advance(10 * time.Second)
+		prober.round(ctx, endpoint, 0, false)
+		mu.Lock()
+		got, calls := strings.Join(puts, ","), alignmentCalls
+		mu.Unlock()
+		if calls != 1 || got != tc.wantPut {
+			t.Errorf("current %s: alignment attempts = %d, PUT = %q, want 1 and %q", tc.current, calls, got, tc.wantPut)
+		}
+		if a := prober.Current()["a"]; a.Milliseconds == nil || *a.Milliseconds != tc.a || a.FailedInARow != 0 {
+			t.Errorf("failed alignment affected reachability: %+v", a)
+		}
 	}
 }

@@ -321,8 +321,8 @@ accessor and `Store.exit(for: UUID) -> Exit?` (tunnel or group) resolves either.
 Semantics:
 
 - `members` holds tunnel ids only (a group inside a group is rejected by validation; the
-  UI never offers one), at least two, in the order the user set. Order matters only for
-  `firstLive`; `fastest` ignores it.
+  UI never offers one), at least two, in the order the user set. `firstLive` follows that
+  order. `fastest` uses it to break ties and to fail over when latencies are incomparable.
 - A member that is disabled, missing or without its secret is *skipped*: the group is
   generated from the usable members. With none usable the generator drops the group and
   its rules (they fall to the default route) and the UI marks it `No member reachable`

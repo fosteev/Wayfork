@@ -430,11 +430,13 @@ list of names, not a connection view.
   - **Fastest**: considers members with a successful latency in the current round (or
     latest sample for members skipped in an `onlyMissing` startup round). In default mode,
     if live members succeeded on **mixed** endpoints (some `.primary`, some `.fallback`),
-    each `.primary`-measured live member is re-probed once against `.fallback` for
-    comparison only (without mutating its `LatencyTracker` history or streak), using
-    `alignedFallbackMs ?? roundMs` so comparable members are ranked against `.fallback`
-    and no live member is dropped if it only reaches `.primary`. The prober picks the
-    live member with the lowest latency (ties broken by member order), keeping `current`
+    re-probe primary members against `.fallback` at most once per round, stopping at
+    the first failure in the group. These extra probes preserve each member's
+    `LatencyTracker` history and streak. Rank by latency only when all live members have
+    a measurement from the same endpoint. If an alignment
+    probe fails or a sample's endpoint is unknown, keep the current live member for this
+    round. If it is unavailable, pick the first live member in group order. With comparable
+    measurements, pick the lowest latency (ties broken by member order), keeping `current`
     if it is live and `latencies[current] - latencies[best] <= 50` ms.
   - Before choosing, the prober reads `now` from `GET /proxies/g-<id>`; it calls
     `PUT /proxies/g-<id>` with `{"name": "t-<wanted>"}` only when `wantedTag != current`,

@@ -393,12 +393,8 @@ func (p *LatencyProber) selectGroups(
 			if len(liveLatencies) == 0 {
 				continue
 			}
-			comparison := liveLatencies
-			if customURL == "" && hasMixedProbeEndpoints(liveEndpoints) {
-				comparison = make(map[string]int, len(liveLatencies))
-				for member, ms := range liveLatencies {
-					comparison[member] = ms
-				}
+			sameEndpoint := customURL != "" || len(liveEndpoints) == len(liveLatencies)
+			if customURL == "" && sameEndpoint && hasMixedProbeEndpoints(liveEndpoints) {
 				for _, member := range group.Members {
 					if liveEndpoints[member] != core.ProbeEndpointPrimary {
 						continue
@@ -412,9 +408,11 @@ func (p *LatencyProber) selectGroups(
 						aligned = p.probeOnce(ctx, member, endpoint, core.ProbeFallbackURL)
 						alignedCache[member] = aligned
 					}
-					if aligned != nil {
-						comparison[member] = *aligned
+					if aligned == nil {
+						sameEndpoint = false
+						break
 					}
+					liveLatencies[member] = *aligned
 				}
 			}
 			body, err := clashRequest(ctx, p.client, http.MethodGet, endpoint.ProxyURL(tag), endpoint)
@@ -427,7 +425,13 @@ func (p *LatencyProber) selectGroups(
 				continue
 			}
 			currentMember, _ := core.TunnelIDFromOutboundTag(proxy.Now)
-			wanted := core.WantedFastestMember(group.Members, comparison, currentMember, core.FastestToleranceMs)
+			var wanted string
+			if sameEndpoint {
+				wanted = core.WantedFastestMember(group.Members, liveLatencies, currentMember, core.FastestToleranceMs)
+			} else if _, live := liveLatencies[currentMember]; !live {
+				// No common endpoint: fail over by reachability alone.
+				wanted = core.WantedFirstLiveMember(group.Members, samples)
+			}
 			if wanted == "" {
 				continue
 			}
