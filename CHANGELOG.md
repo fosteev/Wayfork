@@ -6,6 +6,8 @@ All notable changes to Wayfork are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.15.1] — 2026-12-29
+
 ### Fixed
 
 - **Fastest groups (macOS & Windows)** ([#8](https://github.com/fosteev/Wayfork/issues/8)).
