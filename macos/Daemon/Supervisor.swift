@@ -311,9 +311,6 @@ actor Supervisor {
         await sampler.setDefaultExit(
             TrafficAccumulator.Exit(chains: [plan.singBox.routeFinal ?? "direct"]))
         await sampler.setRoutedGroups(plan.routedGroupIDs)
-        // F18: the counter reads sing-box's `info` lines; above that there is nothing to count.
-        await sampler.setBlockCounting(
-            plan.singBox.hasBlockList && (plan.logLevel == .info || plan.logLevel == .debug))
 
         await stopSessions(actions.stopOpenVPN)
         await stopXraySessions(actions.stopXray)
@@ -337,6 +334,7 @@ actor Supervisor {
                 if actions.singBox == .restart {
                     await engine.stop()
                 }
+                await sampler.setBlockCounting(plan.singBox.hasBlockList, level: plan.logLevel)
                 // Publish the plan and probeURL before `engine.start()` so the prober's initial
                 // round sees the new routed tunnels, groups, and probe endpoint immediately.
                 self.plan = plan

@@ -168,7 +168,7 @@ extension AppModelFeatures on AppModel {
   /// The service's count since local midnight; null while it cannot count.
   int? get blockedToday => _traffic?.blockedToday;
 
-  /// The counter needs sing-box's `info` lines.
+  /// The service counts at Normal and Everything.
   bool get blockCountingPossible =>
       settings.logLevel == LogLevel.info || settings.logLevel == LogLevel.debug;
 

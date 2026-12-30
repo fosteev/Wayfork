@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -104,9 +105,10 @@ type TrafficSampler struct {
 	defaultExit core.TrafficExit
 	// Groups the plan routes (F16); each is asked once a second which member it uses.
 	routedGroups []string
-	// `Blocked N today` (F18): fed by the engine's log relay; reported only while counting.
-	blocked       core.BlockCounter
-	blockCounting bool
+	// F18: Normal reads /logs in memory. Everything already has matches on stdout.
+	blocked          core.BlockCounter
+	blockLogLevel    core.LogLevel
+	blockStreamReady bool
 	// Connections that could not be established (F19), from the same relay.
 	failed     *core.FailedConnections
 	cancel     context.CancelFunc
@@ -164,13 +166,13 @@ func (s *TrafficSampler) SetRoutedGroups(ids []string) {
 	s.routedGroups = ids
 }
 
-// SetBlockCounting says whether the plan has the block list and a log level that prints
-// its matches (F18).
-func (s *TrafficSampler) SetBlockCounting(enabled bool) {
+// SetBlockCounting selects one source for the next sing-box process (F18).
+func (s *TrafficSampler) SetBlockCounting(enabled bool, level core.LogLevel) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.blockCounting = enabled
-	if !enabled {
+	s.blockLogLevel = level
+	if !enabled || (level != core.LogLevelInfo && level != core.LogLevelDebug) {
+		s.blockLogLevel = ""
 		s.blocked.Reset()
 	}
 }
@@ -179,7 +181,7 @@ func (s *TrafficSampler) SetBlockCounting(enabled bool) {
 func (s *TrafficSampler) Observe(line string, level core.LogLevel) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if core.IsBlockedLine(line) {
+	if s.blockLogLevel == core.LogLevelDebug && core.IsBlockedLine(line) {
 		s.blocked.Record(s.clock.Now())
 	}
 	message := core.SingBoxLogMessage(line)
@@ -198,7 +200,11 @@ func (s *TrafficSampler) Start(endpoint core.ClashAPIEndpoint) {
 	generation := s.generation
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
+	streamBlocks := s.blockLogLevel == core.LogLevelInfo
 	s.mu.Unlock()
+	if streamBlocks {
+		go s.watchBlocks(ctx, endpoint)
+	}
 	s.prober.Start(endpoint)
 	go s.poll(ctx, endpoint, generation)
 }
@@ -211,6 +217,7 @@ func (s *TrafficSampler) Pause() {
 		s.cancel = nil
 	}
 	s.failing = false
+	s.blockStreamReady = false
 	s.oneWayWarned = map[string]bool{}
 	s.lastConnections = nil
 	s.lastSampledAt = time.Time{}
@@ -226,8 +233,63 @@ func (s *TrafficSampler) Reset() {
 	defer s.mu.Unlock()
 	s.accumulator.Reset()
 	s.recent.Clear()
+	s.blockLogLevel = ""
 	s.blocked.Reset()
 	s.failed.Clear()
+}
+
+// sing-box 1.14 emits rule matches only at debug. Its authenticated loopback stream
+// exposes them independently of console verbosity. Use a separate connection so the
+// open response never stalls the single-connection /connections poller.
+func (s *TrafficSampler) watchBlocks(ctx context.Context, endpoint core.ClashAPIEndpoint) {
+	client := clashHTTPClient(0)
+	defer client.CloseIdleConnections()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+endpoint.ExternalController()+"/logs?level=debug", nil)
+	if err != nil {
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+endpoint.Secret)
+	for ctx.Err() == nil {
+		if resp, err := client.Do(req); err == nil {
+			if resp.StatusCode == http.StatusOK {
+				s.readBlocks(ctx, resp.Body)
+			}
+			resp.Body.Close()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(samplerInterval):
+		}
+	}
+}
+
+func (s *TrafficSampler) readBlocks(ctx context.Context, body io.Reader) {
+	s.mu.Lock()
+	if ctx.Err() != nil {
+		s.mu.Unlock()
+		return
+	}
+	s.blockStreamReady = true
+	s.mu.Unlock()
+	scanner := bufio.NewScanner(body)
+	scanner.Buffer(nil, 1<<20)
+	for scanner.Scan() {
+		if !core.IsBlockedEvent(scanner.Bytes()) {
+			continue
+		}
+		s.mu.Lock()
+		if ctx.Err() == nil {
+			s.blocked.Record(s.clock.Now())
+		}
+		s.mu.Unlock()
+	}
+	s.mu.Lock()
+	if ctx.Err() == nil {
+		s.blockStreamReady = false
+	}
+	s.mu.Unlock()
 }
 
 func (s *TrafficSampler) poll(ctx context.Context, endpoint core.ClashAPIEndpoint, generation int) {
@@ -270,7 +332,7 @@ func (s *TrafficSampler) sample(ctx context.Context, endpoint core.ClashAPIEndpo
 	s.recent.Ingest(decoded.Connections, s.defaultExit, now)
 	snapshot.RecentHosts = s.recent.Snapshot()
 	routedGroups := append([]string(nil), s.routedGroups...)
-	if s.blockCounting {
+	if s.blockLogLevel == core.LogLevelDebug || s.blockStreamReady {
 		blocked := s.blocked.Value(now)
 		snapshot.BlockedToday = &blocked
 	}
@@ -310,8 +372,8 @@ func (s *TrafficSampler) groupStates(ctx context.Context, endpoint core.ClashAPI
 	return states
 }
 
-// warnAboutOneWayUDP logs one WARNING per tunnel per streak when its one-way UDP count
-// leaves zero — counts only, the flows' addresses stay with sing-box's own log (H3).
+// warnAboutOneWayUDP keeps one debug line per tunnel per streak in Wayfork.
+// A missing reply alone does not warrant a Windows Event Log warning (H3, #10).
 // Callers hold s.mu.
 func (s *TrafficSampler) warnAboutOneWayUDP(snapshot core.TrafficSnapshot) {
 	for id, counters := range snapshot.Tunnels {
@@ -320,8 +382,8 @@ func (s *TrafficSampler) warnAboutOneWayUDP(snapshot core.TrafficSnapshot) {
 				continue
 			}
 			s.oneWayWarned[id] = true
-			s.hub.Log(core.LogLevelWarning, fmt.Sprintf(
-				"traffic: %d one-way udp flow(s) via t-%s — sending for %d s+ with nothing received; the server may be dropping UDP",
+			s.hub.Log(core.LogLevelDebug, fmt.Sprintf(
+				"traffic: %d one-way udp flow(s) via t-%s — no reply for %d s+",
 				counters.OneWayUDPFlows, id, int(core.OneWayUDPGrace/time.Second)))
 		} else {
 			delete(s.oneWayWarned, id)

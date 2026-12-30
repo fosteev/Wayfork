@@ -24,9 +24,11 @@ actor TrafficSampler {
     private var defaultExit = TrafficAccumulator.Exit.direct
     /// Groups the plan routes (F16); each is asked once a second which member it uses.
     private var routedGroups: [String] = []
-    /// `Blocked N today` (F18): fed by the engine's log relay; reported only while counting.
+    /// F18: Normal reads /logs in memory. Everything already has matches on stdout.
     private var blocked = BlockCounter()
-    private var blockCounting = false
+    private var blockLogLevel: LogLevel?
+    private var blockStreamReady = false
+    private var blockWatch: Task<Void, Never>?
     /// Connections that could not be established (F19), from the same relay.
     private var failed = FailedConnections()
     private var poll: Task<Void, Never>?
@@ -61,15 +63,15 @@ actor TrafficSampler {
         routedGroups = ids
     }
 
-    /// Whether the plan has the block list and a log level that prints its matches.
-    func setBlockCounting(_ enabled: Bool) {
-        blockCounting = enabled
-        if !enabled { blocked.reset() }
+    /// Select one source for the next sing-box process (F18).
+    func setBlockCounting(_ enabled: Bool, level: LogLevel) {
+        blockLogLevel = enabled && level >= .info ? level : nil
+        if blockLogLevel == nil { blocked.reset() }
     }
 
-    /// One `block-ads` match in sing-box's log.
+    /// One `block-ads` match on the engine's log relay at Everything.
     func countBlocked() {
-        blocked.record()
+        if blockLogLevel == .debug { blocked.record() }
     }
 
     /// One sing-box line that may tell a connection's fate (F19).
@@ -97,6 +99,9 @@ actor TrafficSampler {
         await pause()
         accumulator.restartConnections(at: Date())
         recent.clear()
+        if blockLogLevel == .info {
+            blockWatch = Task { await watchBlocks(endpoint) }
+        }
         await prober.start(endpoint)
         generation += 1
         let generation = generation
@@ -113,6 +118,9 @@ actor TrafficSampler {
     func pause() async {
         poll?.cancel()
         poll = nil
+        blockWatch?.cancel()
+        blockWatch = nil
+        blockStreamReady = false
         failing = false
         oneWayWarned = []
         latestObservation = nil
@@ -124,12 +132,55 @@ actor TrafficSampler {
         await pause()
         accumulator.reset()
         recent.clear()
+        blockLogLevel = nil
         blocked.reset()
         failed.clear()
         currentPlanHash = nil
         planGeneration = 0
         latestObservation = nil
         await prober.reset()
+    }
+
+    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest
+        ) async -> URLRequest? { nil }
+    }
+
+    /// The authenticated loopback stream includes debug matches even at Normal. Keep it
+    /// separate from the single-connection poller. Only a count leaves this reader.
+    private func watchBlocks(_ endpoint: ClashAPIEndpoint) async {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.connectionProxyDictionary = [:]
+        configuration.urlCache = nil
+        // An idle controller sends no heartbeat. Avoid reconnecting every quiet minute.
+        configuration.timeoutIntervalForRequest = 24 * 60 * 60
+        let stream = URLSession(
+            configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
+        defer { stream.invalidateAndCancel() }
+        let url = URL(string: "http://\(endpoint.externalController)/logs?level=debug")!
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(endpoint.secret)", forHTTPHeaderField: "Authorization")
+        while !Task.isCancelled {
+            do {
+                let (bytes, response) = try await stream.bytes(for: request)
+                guard !Task.isCancelled else { return }
+                if (response as? HTTPURLResponse)?.statusCode == 200 {
+                    blockStreamReady = true
+                    for try await line in bytes.lines {
+                        guard !Task.isCancelled else { return }
+                        if BlockCounter.isBlockedEvent(line) { blocked.record() }
+                    }
+                }
+            } catch {
+                // Retry a disconnected stream without logging its contents.
+            }
+            guard !Task.isCancelled else { return }
+            blockStreamReady = false
+            try? await Task.sleep(for: TrafficSampler.interval)
+        }
     }
 
     private func sample(_ endpoint: ClashAPIEndpoint, generation: Int) async {
@@ -155,7 +206,9 @@ actor TrafficSampler {
             recent.ingest(decoded.connections, defaultExit: defaultExit, at: now)
             snapshot.recentHosts = recent.snapshot
             snapshot.groups = await groupStates(endpoint)
-            snapshot.blockedToday = blockCounting ? blocked.value(at: now) : nil
+            if blockLogLevel == .debug || blockStreamReady {
+                snapshot.blockedToday = blocked.value(at: now)
+            }
             snapshot.failedHosts = failed.snapshot
             snapshot.exits = failed.exits
             guard generation == self.generation, poll != nil else { return }

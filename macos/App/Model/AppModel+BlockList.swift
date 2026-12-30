@@ -13,7 +13,7 @@ extension AppModel {
     /// The daemon's count since local midnight; nil while it cannot count.
     var blockedToday: Int? { traffic?.blockedToday }
 
-    /// The counter needs sing-box's `info` lines.
+    /// The daemon counts at Normal and Everything.
     var blockCountingPossible: Bool {
         settings.logLevel == .info || settings.logLevel == .debug
     }

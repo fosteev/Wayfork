@@ -324,7 +324,7 @@ and VLESS alike. Interface counters would only cover OpenVPN, so one mechanism s
   `TrafficCounters.oneWayUDPFlows`. **What crosses the trust boundary**: the per-tunnel
   *count* only — the aggregates-only rule above stands, no hosts and no addresses reach
   the client, so the Clash API stays the daemon's secret. The flows' addresses are already
-  in sing-box's own log at `info`; for diagnosis the sampler additionally logs one WARNING
+  in sing-box's own log at `info`. The sampler logs one message (macOS WARNING, Windows DEBUG)
   per tunnel per streak (`traffic: N one-way udp flow(s) via t-<id> …`) when a tunnel's
   count leaves zero, cleared when it returns to zero — counts only, addresses stay with
   sing-box. The app shows the count as a warning hint on the tunnel card (02-ux.md) and
@@ -466,12 +466,19 @@ failure is the ordinary `singbox.startFailed`.
   daemon derives the path from its own executable (trust rule 3) and refuses a plan that
   references any other path. A missing file → `blocklist.missing` in `ApplyResult`, the
   engine starts without the block rules.
-- **Counter**: `BlockCounter` watches the sing-box log stream the daemon already relays
-  (06-logging.md) for lines whose rule tag is `block-ads` and whose outcome is `reject` or
-  `predefined`; each is one blocked flow or lookup. The count is kept since local
-  midnight (reset by a timer), lives in memory, and rides in the snapshot as
-  `blockedToday`; when sing-box's `log.level` is above `info` the counter is `nil` and the
-  row says so. Lost on a daemon restart — a number for a feeling, not accounting.
+- **Counter**. `BlockCounter` counts one flow per `block-ads` route rejection and one
+  lookup per `block-ads` DNS `predefined(NXDOMAIN)` match. The total lives in memory,
+  rolls over at local midnight and survives sing-box restarts. Turning off Wayfork,
+  disabling the list or selecting *Problems* clears it.
+- At *Normal*, `TrafficSampler` opens `GET /logs?level=debug` on a separate authenticated
+  loopback connection to the same Clash controller. sing-box 1.14.9 sends debug events
+  there even at console level `info`. The sampler discards each event after checking it.
+  Only the count reaches the snapshot. No stream contents go to the log relay, failed
+  hosts, diagnostics or disk. The subscription stops with sampling and retries after
+  one second on disconnect. Events during a gap cannot be replayed.
+- At *Everything*, the engine's existing log relay supplies the matches and the sampler
+  skips the subscription. The snapshot omits `blockedToday` while waiting for the
+  stream, at *Problems* and while the list is off.
 
 ## Failed connections (F19)
 
@@ -489,7 +496,7 @@ live check of 2026-09-19, recorded in `fixtures/logs/sing-box-1.13.19.log`):
 | `[id …] router: found process path: /Applications/Game.app/…, user: name` | process (the `, user: …` suffix is cut) |
 | `[id …] outbound/<type>[<tag>]: outbound connection to host:443` (`outbound packet connection to` for UDP) | exit (`t-`/`g-` tag or `direct`, from the tag) and host (replaces the fake-ip — sing-box resolves it back before dialling); the line repeats while sing-box dials, counted once |
 | `[id …] connection: open connection to host:443 using outbound/<type>[<tag>]: dial tcp …: <error>` — an **info**-level line | the failure; host and exit come from this line itself, so it is recorded even when its prelude was not seen (log detail *Problems*) |
-| *(verify, not seen live)* `[id …] router: match[N] rule_set=block-ads => reject` / `dns: match[N] rule_set=block-ads => predefined` | **blocked** — `BlockCounter` reads the same shape |
+| `[id …] router: match[N] rule_set=block-ads => reject` / `dns: match[N] rule_set=block-ads => predefined(NXDOMAIN)` | Debug matches verified separately on 1.14.9. Only the F18 counter reads the private stream at *Normal*. |
 
 There is no `router: match[N] rule => outbound` / `no match, using outbound` line and no
 `sniffed protocol …, domain:` line at `info`; DNS lookups (`dns: exchanged A name. ttl IN A

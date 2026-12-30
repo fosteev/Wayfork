@@ -1,6 +1,8 @@
 package core
 
 import (
+	"bytes"
+	"encoding/json"
 	"strings"
 	"time"
 )
@@ -15,8 +17,28 @@ type BlockCounter struct {
 
 // IsBlockedLine reports whether line records one blocked flow or lookup.
 func IsBlockedLine(line string) bool {
-	return strings.Contains(line, "rule_set="+BlockListRuleSetTag) &&
-		(strings.Contains(line, "=> reject") || strings.Contains(line, "=> predefined"))
+	_, tail, ok := strings.Cut(line, "rule_set="+BlockListRuleSetTag)
+	if !ok || len(tail) == 0 || (tail[0] != ' ' && tail[0] != ']') {
+		return false
+	}
+	if strings.HasSuffix(tail, " => reject") {
+		return strings.Contains(line, "router: match[") || strings.Contains(line, "router: pre-match[")
+	}
+	return strings.Contains(line, "dns: match[") &&
+		(strings.HasSuffix(tail, " => predefined(NXDOMAIN)") || strings.HasSuffix(tail, " => predefined"))
+}
+
+// IsBlockedEvent checks one Clash /logs record. Skip unrelated traffic before decoding
+// JSON (sing-box escapes the ">" in "=>"). Never relay or store the payload at Normal.
+func IsBlockedEvent(line []byte) bool {
+	if !bytes.Contains(line, []byte("rule_set="+BlockListRuleSetTag)) {
+		return false
+	}
+	var entry struct {
+		Type    string `json:"type"`
+		Payload string `json:"payload"`
+	}
+	return json.Unmarshal(line, &entry) == nil && entry.Type == "debug" && IsBlockedLine(entry.Payload)
 }
 
 // Record counts one match at now.

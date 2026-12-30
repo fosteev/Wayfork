@@ -127,6 +127,19 @@ func TestRecentHostsRing(t *testing.T) {
 	}
 }
 
+func TestBlockCounterClashEvents(t *testing.T) {
+	lines := readFixtureLines(t, "clash", "block-events.jsonl")
+	want := []bool{false, true, true, false, false, false, true, true, false}
+	if len(lines) != len(want) {
+		t.Fatalf("got %d events, want %d", len(lines), len(want))
+	}
+	for i, line := range lines {
+		if IsBlockedEvent([]byte(line)) != want[i] {
+			t.Errorf("wrong match for event %d", i+1)
+		}
+	}
+}
+
 func TestBlockCounterAndLines(t *testing.T) {
 	if !IsBlockedLine("INFO[0012] [3 0ms] router: match[3] logical(and)[rule_set=block-ads !domain_suffix=[.x]] => reject") {
 		t.Fatal("route reject not counted")

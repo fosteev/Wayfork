@@ -537,6 +537,23 @@ void main() {
       ),
       'Blocked 12 today · list of 56,069 sites · from Wayfork 0.7.0',
     );
+    for (final (count, possible, label) in [
+      (null, true, 'Blocked —'),
+      (0, true, 'Blocked 0 today'),
+      (null, false, 'Blocked — (counting needs log detail Normal)'),
+    ]) {
+      expect(
+        BlockListText.hint(
+          info: info,
+          isEnabled: true,
+          blockedToday: count,
+          isRunning: true,
+          countingPossible: possible,
+          appVersion: '0.7.0',
+        ),
+        '$label · list of 56,069 sites · from Wayfork 0.7.0',
+      );
+    }
     expect(
       BlockListText.hint(
         info: BlockListInfo.missing,

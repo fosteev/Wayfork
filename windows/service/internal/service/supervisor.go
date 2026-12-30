@@ -399,16 +399,13 @@ func (s *Supervisor) performApply(ctx context.Context, plan core.RuntimePlan) co
 	s.hub.Log(core.LogLevelInfo, fmt.Sprintf("apply: sing-box %s, stop %d, start %d tunnel(s)",
 		actions.SingBox.Kind, len(actions.StopOpenVPN), len(actions.StartOpenVPN)))
 
-	// F15: the recent-hosts list follows route.final; F16: the groups to ask; F18: the
-	// counter reads sing-box's info lines, above that there is nothing to count.
+	// F15: the recent-hosts list follows route.final; F16: the groups to ask.
 	final := plan.SingBox.RouteFinal()
 	if final == "" {
 		final = "direct"
 	}
 	s.sampler.SetDefaultExit(core.ExitForChains([]string{final}))
 	s.sampler.SetRoutedGroups(plan.RoutedGroupIDs())
-	s.sampler.SetBlockCounting(plan.SingBox.HasBlockList() &&
-		(plan.LogLevel == core.LogLevelInfo || plan.LogLevel == core.LogLevelDebug))
 	s.sampler.Prober().SetProbeURL(plan.ProbeURL)
 
 	s.stopSessions(actions.StopOpenVPN)
@@ -444,6 +441,7 @@ func (s *Supervisor) performApply(ctx context.Context, plan core.RuntimePlan) co
 		if actions.SingBox.Kind == core.SingBoxRestart {
 			s.engine.Stop()
 		}
+		s.sampler.SetBlockCounting(plan.SingBox.HasBlockList(), plan.LogLevel)
 		// Publish the plan before engine.Start so the prober's initial round sees the
 		// new routed tunnels and groups immediately.
 		s.mu.Lock()

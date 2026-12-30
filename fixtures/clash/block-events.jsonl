@@ -1,0 +1,9 @@
+{"type":"debug","payload":"[11 0ms] dns: exchange ads.test. IN A"}
+{"type":"debug","payload":"[11 0ms] dns: match[0] rule_set=block-ads =\u003e predefined(NXDOMAIN)"}
+{"type":"debug","payload":"[12 0ms] router: match[1] rule_set=block-ads \u0026\u0026 !(domain=example.com domain_suffix=.example.com) =\u003e reject"}
+{"type":"debug","payload":"[13 0ms] dns: match[1] =\u003e predefined(REFUSED)"}
+{"type":"debug","payload":"[14 0ms] router: match[2] =\u003e reject"}
+{"type":"debug","payload":"[15 0ms] router: match[1] rule_set=block-ads-other =\u003e reject"}
+{"type":"debug","payload":"[16 0ms] dns: match[0] rule_set=block-ads \u0026\u0026 !(domain=example.com domain_suffix=.example.com) =\u003e predefined(NXDOMAIN)"}
+{"type":"debug","payload":"[17 0ms] router: match[1] rule_set=block-ads =\u003e reject"}
+{"type":"info","payload":"[18 0ms] router: match[1] rule_set=block-ads =\u003e reject"}

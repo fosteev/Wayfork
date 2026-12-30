@@ -6,6 +6,15 @@ All notable changes to Wayfork are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Blocked today (Windows and macOS)** ([#11](https://github.com/fosteev/Wayfork/issues/11)).
+  The counter now includes blocked DNS lookups and connections at Normal log detail.
+  The extra sing-box events stay in memory. A dash indicates an unavailable count.
+- **Windows Event Log** ([#10](https://github.com/fosteev/Wayfork/issues/10)).
+  One-way UDP flows now produce a debug message in Wayfork. The dashboard hint and
+  diagnostic counts remain available.
+
 ## [0.15.1] — 2026-12-29
 
 ### Fixed

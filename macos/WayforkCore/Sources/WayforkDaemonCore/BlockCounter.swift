@@ -10,12 +10,31 @@ public struct BlockCounter: Sendable, Equatable {
 
     public init() {}
 
-    /// Whether `line` reports one blocked flow or lookup. sing-box prints a rule match as
-    /// `match[N] <rule> => <action>`, the rule-set item as `rule_set=<tag>` (inside
-    /// `logical(and)[…]` when exceptions exist).
+    /// sing-box 1.14 prints `rule_set=block-ads && !(…)` with exceptions and
+    /// `predefined(NXDOMAIN)` for a blocked lookup. Also accept the older shapes.
     public static func isBlockedLine(_ line: String) -> Bool {
-        line.contains("rule_set=\(SingBoxConfigGenerator.blockListTag)")
-            && (line.contains("=> reject") || line.contains("=> predefined"))
+        guard let tag = line.range(of: "rule_set=\(SingBoxConfigGenerator.blockListTag)") else {
+            return false
+        }
+        let tail = line[tag.upperBound...]
+        guard tail.first == " " || tail.first == "]" else { return false }
+        if tail.hasSuffix(" => reject") {
+            return line.contains("router: match[") || line.contains("router: pre-match[")
+        }
+        return line.contains("dns: match[")
+            && (tail.hasSuffix(" => predefined(NXDOMAIN)") || tail.hasSuffix(" => predefined"))
+    }
+
+    /// One Clash /logs record. Skip unrelated traffic before decoding the escaped "=>".
+    public static func isBlockedEvent(_ line: String) -> Bool {
+        struct Entry: Decodable {
+            let type: String
+            let payload: String
+        }
+        guard line.contains("rule_set=\(SingBoxConfigGenerator.blockListTag)"),
+            let entry = try? JSONDecoder().decode(Entry.self, from: Data(line.utf8))
+        else { return false }
+        return entry.type == "debug" && isBlockedLine(entry.payload)
     }
 
     public mutating func record(at date: Date = Date(), calendar: Calendar = .current) {

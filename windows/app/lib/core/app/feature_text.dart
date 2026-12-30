@@ -75,11 +75,13 @@ abstract final class BlockListText {
     }
     final parts = <String>[];
     if (isEnabled && isRunning) {
-      parts.add(
-        countingPossible
-            ? 'Blocked ${blockedToday ?? 0} today'
-            : 'Blocked — (counting needs log detail Normal)',
-      );
+      if (!countingPossible) {
+        parts.add('Blocked — (counting needs log detail Normal)');
+      } else if (blockedToday != null) {
+        parts.add('Blocked $blockedToday today');
+      } else {
+        parts.add('Blocked —');
+      }
     }
     final entries = info.entries;
     if (entries != null) parts.add('list of ${grouped(entries)} sites');

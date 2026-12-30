@@ -700,6 +700,13 @@ private func groupedStore() -> (Store, group: TunnelGroup, work: Tunnel, home: T
         BlockListText.hint(
             info: info, isEnabled: true, blockedToday: 12, isRunning: true, countingPossible: true,
             appVersion: "0.7.0") == "Blocked 12 today · list of 56,069 sites · from Wayfork 0.7.0")
+    for (count, label) in [(nil, "Blocked —"), (0, "Blocked 0 today")] {
+        #expect(
+            BlockListText.hint(
+                info: info, isEnabled: true, blockedToday: count, isRunning: true,
+                countingPossible: true, appVersion: "0.7.0")
+                == "\(label) · list of 56,069 sites · from Wayfork 0.7.0")
+    }
     #expect(
         BlockListText.hint(
             info: info, isEnabled: true, blockedToday: nil, isRunning: true,

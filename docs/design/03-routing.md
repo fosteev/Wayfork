@@ -655,12 +655,11 @@ would not catch it). Exceptions are folded into both as a logical `and … not`:
 - **Exceptions** (`Never block`) are validated as `suffix` patterns and emitted as
   `domain` + `domain_suffix` in the inverted half of both logical rules; an empty list
   emits plain `{ "rule_set": "block-ads", … }` rules.
-- **Counting** (`Blocked N today`): rejected connections never reach the Clash API, so the
-  daemon counts sing-box's own log lines (`=> reject` from the route rule, `=> predefined`
-  from the DNS rule, both tagged `block-ads`), which sing-box prints at `info`. At a log
-  level above `info` nothing is printed and the counter is unavailable (02-ux.md says so on
-  the row). Rejected: forcing sing-box to `info` while the switch is on — the user chose
-  the log level for a reason.
+- **Counting** (`Blocked N today`). Rejected connections never appear in Clash
+  `/connections`. sing-box 1.14.9 emits the `block-ads` matches for route rejection and
+  DNS NXDOMAIN at `debug`. The sampler reads them from the private Clash log stream at
+  *Normal* and from the existing log relay at *Everything* (05-daemon.md § Block list).
+  The generated `log.level` always follows the user setting.
 - Golden variants: `block-list` (switch on, two exceptions, a default tunnel),
   `block-list-no-exceptions`. Both pass `sing-box check` on 1.13.19 (verified 2026-09-15:
   `predefined` with `rcode` only and no `answer` is accepted; `sing-box check` does open

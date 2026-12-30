@@ -417,6 +417,13 @@ private func proxyConfig(_ inbounds: [(tag: String, listen: String, port: Int)])
             .contains("missing"))
 }
 
+@Test func blockCounterClashEvents() throws {
+    let lines = try Fixtures.lines("clash/block-events.jsonl")
+    #expect(
+        lines.map(BlockCounter.isBlockedEvent)
+            == [false, true, true, false, false, false, true, true, false])
+}
+
 @Test func blockCounterCountsMatchesUntilMidnight() {
     #expect(
         BlockCounter.isBlockedLine(

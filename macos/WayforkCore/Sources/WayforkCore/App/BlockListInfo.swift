@@ -43,7 +43,7 @@ public struct BlockListInfo: Sendable, Hashable {
 /// Strings of the *Blocking* section (docs/design/02-ux.md, "Variant C" › General).
 public enum BlockListText {
     /// `Blocked 12 today · list of 56,069 sites · from Wayfork 0.7.0`; the counter part
-    /// reads `Blocked — (counting needs log detail Normal)` while it is unavailable.
+    /// reads `Blocked —` until the daemon can report a count.
     public static func hint(
         info: BlockListInfo, isEnabled: Bool, blockedToday: Int?, isRunning: Bool,
         countingPossible: Bool, appVersion: String
@@ -55,8 +55,10 @@ public enum BlockListText {
         if isEnabled, isRunning {
             if !countingPossible {
                 parts.append("Blocked — (counting needs log detail Normal)")
+            } else if let blockedToday {
+                parts.append("Blocked \(blockedToday) today")
             } else {
-                parts.append("Blocked \(blockedToday ?? 0) today")
+                parts.append("Blocked —")
             }
         }
         if let entries = info.entries {

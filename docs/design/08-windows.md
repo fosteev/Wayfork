@@ -1166,8 +1166,9 @@ Deltas to ROADMAP.md § "Hardening (field findings, 2026-09-01)"; the macOS desi
   the Clash API secret stays the service's. **No protocol bump**: the field is additive,
   `TrafficCounters.fromJson` reads a missing key as zero (an older service just shows no
   hint), and the hello's `serviceProtocolVersion` stays 1 — it gates message shape, not
-  additive payload fields. The sampler (`internal/service/clashhttp.go`) logs one WARNING
-  per tunnel per streak when a tunnel's count leaves zero. The dashboard tunnel row shows
+  additive payload fields. The sampler (`internal/service/clashhttp.go`) logs one DEBUG
+  message per tunnel per streak when a tunnel's count leaves zero. This keeps the hint
+  out of the Windows Event Log. The dashboard tunnel row shows
   an orange warning glyph with the `TrafficFormat.oneWayUDPHint` tooltip next to the rate
   (02-ux.md); `DiagnosticsReport.systemReport` gains a `## traffic` section with per-exit
   totals, open connections and the one-way UDP counts.
@@ -1277,8 +1278,9 @@ Design in [02-ux.md](02-ux.md) § Variant C, [01-data-model.md](01-data-model.md
   daemon does.
 - **Block list (WM15)**: `block-ads.srs` and its `block-ads.json` sidecar are fetched by
   `scripts/fetch-win-bins.ps1` from the same pinned URL and shipped by the MSI next to
-  `sing-box.exe`; the service derives the path from its own image location. The counter
-  reads the sing-box stdout the service already relays; the same `info` caveat.
+  `sing-box.exe`. The service derives the path from its own image location. As on
+  macOS, the counter uses the private Clash log stream at *Normal* and the existing
+  sing-box log relay at *Everything* (05-daemon.md § Block list).
 - **Probe (WM10)**: a new pipe request `probe` mirroring the XPC call; the Rules page's
   tester line is the Windows twin of 07-rule-testing.md once L2 lands there (the tester
   itself is not on the Windows pages yet — WM10 adds the Probe button only if the tester
