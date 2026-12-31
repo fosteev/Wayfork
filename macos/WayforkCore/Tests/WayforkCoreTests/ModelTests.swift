@@ -483,3 +483,15 @@ func explicitStore(_ input: Store) -> Store {
         groupPolicies: [g2: .fastest])
     #expect(overridePlan.effectiveGroupPolicies == [g1: .fastest, g2: .fastest])
 }
+
+@Test func tunnelProbeDefaultsAndRoundTrip() throws {
+    var tunnel = Fixtures.work
+    let original = try JSONCoding.compactEncoder.encode(tunnel)
+    #expect(!String(decoding: original, as: UTF8.self).contains("probeOverride"))
+    #expect(try JSONCoding.decoder.decode(Tunnel.self, from: original).probeOverride == nil)
+    for policy in [TunnelProbe.disabled, .custom("https://internal.example/health")] {
+        tunnel.probeOverride = policy
+        let data = try JSONCoding.compactEncoder.encode(tunnel)
+        #expect(try JSONCoding.decoder.decode(Tunnel.self, from: data).probeOverride == policy)
+    }
+}

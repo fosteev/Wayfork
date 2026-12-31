@@ -167,3 +167,27 @@ public struct LatencyTracker: Sendable, Equatable {
         fallback.clear()
     }
 }
+
+/// Periodic checks only. Explicit host tests are independent of these preferences.
+public struct TunnelChecks: Sendable, Equatable {
+    private let globalURL: String?
+    private let overrides: [String: TunnelProbe]
+
+    public init(globalURL: String? = nil, overrides: [String: TunnelProbe] = [:]) {
+        self.globalURL = globalURL
+        self.overrides = overrides
+    }
+
+    public func policy(for id: String) -> TunnelProbe? {
+        overrides[id] ?? globalURL.map(TunnelProbe.custom)
+    }
+
+    public func targets(_ candidates: [String]) -> [String] {
+        candidates.filter { policy(for: $0) != .disabled }
+    }
+
+    public func url(for id: String) -> String? {
+        guard case .custom(let url) = policy(for: id) else { return nil }
+        return url
+    }
+}

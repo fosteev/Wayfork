@@ -7,6 +7,76 @@ import Foundation
 public struct ClashAPIEndpoint: Sendable, Hashable {
     public var port: UInt16
     public var secret: String
+    private var probeTags: Set<String> = []
+    private var probePort: UInt16?
+
+    /// Clash delay dials an outbound directly, bypassing route-level DNS resolution.
+    /// Only WireGuard checks need the authenticated loopback hop back through the router.
+    public static func forConfig(_ config: String) throws(ClashAPIError) -> Self {
+        var endpoint = try generate()
+        guard
+            let root = try? JSONSerialization.jsonObject(with: Data(config.utf8)) as? [String: Any],
+            let endpoints = root["endpoints"] as? [[String: Any]]
+        else { return endpoint }
+        let servers = (root["dns"] as? [String: Any])?["servers"] as? [[String: Any]] ?? []
+        let tags = Set(servers.compactMap { $0["tag"] as? String })
+        for item in endpoints {
+            guard item["type"] as? String == "wireguard",
+                let tag = item["tag"] as? String, tag.hasPrefix("t-"),
+                tags.contains("dns-" + tag)
+            else { continue }
+            endpoint.probeTags.insert(tag)
+        }
+        if !endpoint.probeTags.isEmpty {
+            repeat {
+                endpoint.probePort = try freeLoopbackPort()
+            } while endpoint.probePort == endpoint.port
+        }
+        return endpoint
+    }
+
+    fileprivate func addProbeRoutes(to root: inout [String: Any]) throws(ClashAPIError) {
+        guard let probePort else { return }
+        guard var route = root["route"] as? [String: Any],
+            let rules = route["rules"] as? [[String: Any]]
+        else {
+            throw .serialization("Missing WireGuard route rules")
+        }
+        let inbound = "wg-health"
+        var users: [[String: String]] = []
+        var checks: [[String: Any]] = []
+        var outbounds = root["outbounds"] as? [[String: Any]] ?? []
+        for tag in probeTags.sorted() {
+            let password = Self.randomSecret()
+            users.append(["username": tag, "password": password])
+            outbounds.append([
+                "type": "socks", "tag": "check-" + tag, "server": "127.0.0.1",
+                "server_port": Int(probePort), "version": "5", "username": tag,
+                "password": password,
+            ])
+            let match: [String: Any] = [
+                "inbound": [inbound], "auth_user": [tag], "network": ["tcp"],
+            ]
+            var resolve = match
+            resolve["action"] = "resolve"
+            resolve["server"] = "dns-" + tag
+            resolve["strategy"] = "ipv4_only"
+            checks.append(resolve)
+            var send = match
+            send["outbound"] = tag
+            checks.append(send)
+        }
+        checks.append(["inbound": [inbound], "action": "reject"])
+        route["rules"] = checks + rules
+        root["route"] = route
+        root["outbounds"] = outbounds
+        var inbounds = root["inbounds"] as? [[String: Any]] ?? []
+        inbounds.append([
+            "type": "socks", "tag": inbound, "listen": "127.0.0.1",
+            "listen_port": Int(probePort), "users": users,
+        ])
+        root["inbounds"] = inbounds
+    }
 
     public init(port: UInt16, secret: String) {
         self.port = port
@@ -33,7 +103,8 @@ public struct ClashAPIEndpoint: Sendable, Hashable {
         components.scheme = "http"
         components.host = "127.0.0.1"
         components.port = Int(port)
-        components.path = "/proxies/\(tag)/delay"
+        let target = probeTags.contains(tag) ? "check-" + tag : tag
+        components.path = "/proxies/\(target)/delay"
         components.queryItems = [
             URLQueryItem(name: "url", value: probeURL),
             URLQueryItem(name: "timeout", value: String(Int(timeout * 1000))),
@@ -113,6 +184,7 @@ public enum ClashAPIConfig {
             "secret": endpoint.secret,
         ]
         root["experimental"] = experimental
+        try endpoint.addProbeRoutes(to: &root)
         let data: Data
         do {
             data = try JSONSerialization.data(

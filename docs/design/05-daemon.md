@@ -350,9 +350,14 @@ runs and the Clash API is up:
   hysteresis tolerance `50` ms, interval `10` s, timeout `5` s, history length `12`,
   failure threshold `3` (03-routing.md § Tunnel latency probe).
 - **Endpoint selection and sticky fallback**:
-  - In **custom mode** (`plan.probeURL != nil`), attempt order is `[customURL]` only —
+  - On macOS, resolve `plan.probeOverrides` by lowercase tunnel UUID first. An absent
+    entry inherits `plan.probeURL`. Disabled tunnels produce no periodic samples and
+    cannot win automatic selection. When fastest-group members have different custom
+    URLs or mix custom and built-in checks, use reachability without extra alignment
+    requests. Only built-in checks participate in fallback alignment.
+  - In **custom mode** (effective HTTPS URL), attempt order is `[customURL]` only —
     no hidden fallback and no sticky state.
-  - In **default mode** (`plan.probeURL == nil`), each tunnel keeps `preferFallbackUntil:
+  - In **default mode** (no effective URL), each tunnel keeps `preferFallbackUntil:
     Date?`. If `preferFallbackUntil > now`, attempt order is `[.fallback, .primary]`,
     otherwise `[.primary, .fallback]`. The prober tries the first URL and, on failure,
     immediately tries the second in the same round.
@@ -363,12 +368,11 @@ runs and the Clash API is up:
     is cleared with an `info` log (`probe: t-<id> primary reachable again`).
   - If both fail, a failure (`nil`) is recorded and `preferFallbackUntil` is cleared so
     recovery tries `.primary` first.
-  - Sticky state is cleared on `Reset`, `Retain` drop, `ResetStreak` / `Retry`, and any
-    `probeURL` change.
-- **Live `probeURL` update**: `Supervisor.performApply` pushes `plan.probeURL` to the
-  prober even when `actions.singBox == .none` (no sing-box restart). When the value
-  changes on a running prober, sticky states and failure streaks are reset and an
-  immediate fresh round is kicked. The `LatencySample` wire format is unchanged.
+  - Sticky state is cleared on `Reset`, `Retain` drop, `ResetStreak` / `Retry`, and changes
+    to the tunnel's effective check.
+- **Live updates** reach the prober even when sing-box stays running. On macOS
+  retain histories and failure streaks for unchanged checks and immediately sample
+  missing targets. The `LatencySample` wire format is unchanged.
 - Per tunnel the prober keeps the last 12 results, the current failure streak and the
   time of the last success. **Unreachable** = 3 failures in a row (30 s); it clears on the
   first success. The tunnel is not restarted and nothing is logged above `info` except one
@@ -665,3 +669,14 @@ status and every ring buffer to the new client.
 Redaction at the source: the management client never logs what it writes to the socket;
 sing-box's `log.level` is capped at `info` in the generated config unless the user picks
 `debug`, in which case the UI warns that debug logs may include hostnames.
+
+### WireGuard delay checks on macOS
+
+Clash delay dials its selected outbound without passing through route rules.
+The daemon creates one authenticated, loopback-only SOCKS listener at engine startup
+when WireGuard exits are present. Each exit has a distinct random password and
+a check-only outbound. Requests re-enter the router with the original hostname,
+resolve through that exit's DNS server and leave through the matching WireGuard
+endpoint. Unmatched requests are rejected. This keeps peer bootstrap DNS separate
+and preserves HTTPS hostname verification. Both scheduled and manual single-tunnel
+checks use this path. Group checks and non-WireGuard targets retain their tags.

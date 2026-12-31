@@ -1129,6 +1129,11 @@ private func orderedListVariants() -> [(String, SingBoxConfigGenerator.Input)] {
             members: [Fixtures.workID, Fixtures.homeID], policy: .fastest, createdAt: Fixtures.date),
     ]
     store.settings.probeURL = "https://probe.example/generate_204"
+    for index in store.tunnels.indices {
+        store.tunnels[index].probeOverride =
+            store.tunnels[index].id == Fixtures.workID
+            ? .disabled : .custom("https://internal.example/")
+    }
     let secrets = PlanSecrets(
         vlessUUIDs: [Fixtures.homeID: homeUUID],
         openVPNConfigs: [Fixtures.workID: "client\nremote vpn.example.org 1194\n"])
@@ -1145,6 +1150,10 @@ private func orderedListVariants() -> [(String, SingBoxConfigGenerator.Input)] {
     #expect(fast["interval"] == nil)
 
     #expect(result.plan.probeURL == "https://probe.example/generate_204")
+    #expect(result.plan.probeOverrides[Fixtures.workID.uuidString.lowercased()] == .disabled)
+    #expect(
+        result.plan.probeOverrides[Fixtures.homeID.uuidString.lowercased()]
+            == .custom("https://internal.example/"))
     #expect(
         result.plan.groupPolicies == [
             fastGroupID.uuidString.lowercased(): .fastest,

@@ -354,3 +354,36 @@ private func installPlaceholderBlockList(
     #expect(decoded.oneWayUDPFlows == 0)
     #expect(decoded.connections == 5)
 }
+
+@Test func wireGuardDelayUsesAuthenticatedPerExitDNS() throws {
+    let source = """
+        {"dns":{"servers":[{"tag":"dns-t-a"},{"tag":"dns-t-b"}]},
+        "endpoints":[{"type":"wireguard","tag":"t-a"},{"type":"wireguard","tag":"t-b"}],
+        "route":{"rules":[{"outbound":"direct"}]}}
+        """
+    let endpoint = try ClashAPIEndpoint.forConfig(source)
+    let config = try ClashAPIConfig.inject(endpoint, into: source)
+    let root = try #require(
+        try JSONSerialization.jsonObject(with: Data(config.utf8)) as? [String: Any])
+    let inbound = try #require((root["inbounds"] as? [[String: Any]])?.first)
+    #expect(inbound["listen"] as? String == "127.0.0.1")
+    let users = try #require(inbound["users"] as? [[String: String]])
+    let proxies = try #require(root["outbounds"] as? [[String: Any]])
+    let route = try #require(root["route"] as? [String: Any])
+    let rules = try #require(route["rules"] as? [[String: Any]])
+    #expect(Set(users.compactMap { $0["password"] }).count == 2)
+    for (i, tag) in ["t-a", "t-b"].enumerated() {
+        let path = endpoint.delayURL(
+            outboundTag: tag, probeURL: "https://internal.example/", timeout: 5
+        ).path
+        #expect(path == "/proxies/check-" + tag + "/delay")
+        #expect(proxies[i]["password"] as? String == users[i]["password"])
+        #expect(rules[i * 2]["auth_user"] as? [String] == [tag])
+        #expect(rules[i * 2]["server"] as? String == "dns-" + tag)
+        #expect(rules[i * 2 + 1]["outbound"] as? String == tag)
+    }
+    #expect(rules[4]["action"] as? String == "reject")
+    #expect(
+        endpoint.delayURL(outboundTag: "t-c", probeURL: "https://example.com/", timeout: 5).path
+            == "/proxies/t-c/delay")
+}

@@ -120,7 +120,7 @@ actor SingBoxEngine {
         let endpoint: ClashAPIEndpoint
         let injected: String
         do {
-            endpoint = try ClashAPIEndpoint.generate()
+            endpoint = try ClashAPIEndpoint.forConfig(config)
             injected = try ClashAPIConfig.inject(endpoint, into: config)
         } catch {
             throw .internalError(message: "cannot prepare clash api: \(error)")

@@ -199,6 +199,10 @@ public enum RuntimePlanBuilder {
             logLevel: store.settings.logLevel,
             overrideSystemDNS: store.settings.overrideSystemDNS,
             probeURL: store.settings.probeURL,
+            probeOverrides: Dictionary(
+                uniqueKeysWithValues: generated.routedTunnels.compactMap { tunnel in
+                    tunnel.probeOverride.map { (tunnel.id.uuidString.lowercased(), $0) }
+                }),
             groupPolicies: groupPolicies)
         return RuntimePlanBuildResult(
             plan: plan, warnings: warnings, routedTunnels: generated.routedTunnels)

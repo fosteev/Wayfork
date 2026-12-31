@@ -338,7 +338,7 @@ actor Supervisor {
                 // Publish the plan and probeURL before `engine.start()` so the prober's initial
                 // round sees the new routed tunnels, groups, and probe endpoint immediately.
                 self.plan = plan
-                await prober.setProbeURL(plan.probeURL)
+                await prober.setProbeURL(plan.probeURL, overrides: plan.probeOverrides)
                 status.proxyPortInUse = []
                 do throws(DaemonError) {
                     try await engine.start()
@@ -395,7 +395,7 @@ actor Supervisor {
 
         self.plan = plan
         // Live update when sing-box did not restart (idempotent if already set above).
-        await prober.setProbeURL(plan.probeURL)
+        await prober.setProbeURL(plan.probeURL, overrides: plan.probeOverrides)
         status.planHash = plan.planHash
         await sampler.setPlan(planHash: plan.planHash, generation: applyGeneration)
         await hub.setStatus(status)
