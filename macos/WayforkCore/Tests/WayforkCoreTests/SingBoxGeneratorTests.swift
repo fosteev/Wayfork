@@ -1152,3 +1152,35 @@ private func orderedListVariants() -> [(String, SingBoxConfigGenerator.Input)] {
         ])
     #expect(result.plan.effectiveGroupPolicies == result.plan.groupPolicies)
 }
+
+@Test func vlessWebSocketEarlyDataFromImportedLink() throws {
+    let link =
+        "vless://\(homeUUID)@server.example:443?security=tls&sni=s.example&type=ws&host=h.example&path=%2Fdemo%3Fed%3D2560"
+    let imported = try VLESSURIParser.parse(link)
+    let out = SingBoxConfigGenerator.vlessOutbound(imported.meta, tag: "t", uuid: imported.uuid)
+    let ws = try #require(out["transport"] as? [String: Any])
+    #expect(ws["path"] as? String == "/demo")
+    #expect(ws["headers"] as? [String: String] == ["Host": "h.example"])
+    #expect(ws["max_early_data"] as? Int == 2560)
+    #expect(ws["early_data_header_name"] as? String == "Sec-WebSocket-Protocol")
+    #expect(imported.meta.transport == .ws(path: "/demo?ed=2560", host: "h.example"))
+}
+
+@Test func vlessEarlyDataPreservesUnrelatedQueryBytes() throws {
+    for path in [
+        "/x?ed=", "/x?ed=0", "/x?ed=+4", "/x?ed=65536", "/x?ed=2&ed=4", "/x?seed=2560",
+        "/x%3Fed%3D3", "/x?a=%2F&ed=123&b=+",
+    ] {
+        let meta = VLESSMeta(
+            server: "s", port: 443, security: .tls, transport: .ws(path: path, host: nil))
+        let out = SingBoxConfigGenerator.vlessOutbound(meta, tag: "t", uuid: homeUUID)
+        let ws = try #require(out["transport"] as? [String: Any])
+        if path.contains("ed=123&") {
+            #expect(ws["path"] as? String == "/x?a=%2F&b=+")
+            #expect(ws["max_early_data"] as? Int == 123)
+        } else {
+            #expect(ws["path"] as? String == path)
+            #expect(ws["max_early_data"] == nil)
+        }
+    }
+}

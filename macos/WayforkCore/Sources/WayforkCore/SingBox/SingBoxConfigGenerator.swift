@@ -699,10 +699,36 @@ public enum SingBoxConfigGenerator {
         {
             outbound["tls"] = tls
         }
-        if let transport = transportBlock(meta.transport) {
+        if var transport = transportBlock(meta.transport) {
+            // Xray share links encode the early-data limit as an ed query item.
+            // Keep the stored link intact and preserve all other path bytes.
+            if case .ws(let path, _) = meta.transport,
+                let early = webSocketEarlyData(path)
+            {
+                transport["path"] = early.path
+                transport["max_early_data"] = early.limit
+                transport["early_data_header_name"] = "Sec-WebSocket-Protocol"
+            }
             outbound["transport"] = transport
         }
         return outbound
+    }
+
+    private static func webSocketEarlyData(_ path: String) -> (path: String, limit: Int)? {
+        guard let mark = path.firstIndex(of: "?"), !path.contains("#") else { return nil }
+        var items = path[path.index(after: mark)...].split(
+            separator: "&", omittingEmptySubsequences: false)
+        let indices = items.indices.filter { items[$0].hasPrefix("ed=") }
+        guard indices.count == 1, let index = indices.first else { return nil }
+        let raw = items[index].dropFirst(3)
+        guard raw.utf8.allSatisfy({ (48...57).contains($0) }),
+            let limit = UInt16(raw), limit > 0
+        else { return nil }
+        items.remove(at: index)
+        let base = String(path[..<mark])
+        let cleaned =
+            (base.isEmpty ? "/" : base) + (items.isEmpty ? "" : "?" + items.joined(separator: "&"))
+        return (cleaned, Int(limit))
     }
 
     static func shadowsocksOutbound(
