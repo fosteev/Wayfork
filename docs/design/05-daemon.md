@@ -669,3 +669,14 @@ status and every ring buffer to the new client.
 Redaction at the source: the management client never logs what it writes to the socket;
 sing-box's `log.level` is capped at `info` in the generated config unless the user picks
 `debug`, in which case the UI warns that debug logs may include hostnames.
+
+### WireGuard delay checks on macOS
+
+Clash delay dials its selected outbound without passing through route rules.
+The daemon creates one authenticated, loopback-only SOCKS listener at engine startup
+when WireGuard exits are present. Each exit has a distinct random password and
+a check-only outbound. Requests re-enter the router with the original hostname,
+resolve through that exit's DNS server and leave through the matching WireGuard
+endpoint. Unmatched requests are rejected. This keeps peer bootstrap DNS separate
+and preserves HTTPS hostname verification. Both scheduled and manual single-tunnel
+checks use this path. Group checks and non-WireGuard targets retain their tags.
