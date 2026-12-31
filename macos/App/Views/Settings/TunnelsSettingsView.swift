@@ -219,6 +219,10 @@ struct OpenVPNDetailView: View {
                 }
             }
             GridRow {
+                label("Tunnel check")
+                TunnelCheckRow(tunnel: tunnel).id(tunnel.id)
+            }
+            GridRow {
                 label("Local proxy")
                 LocalProxyRow(exitID: tunnel.id, exitName: tunnel.name)
             }
@@ -410,6 +414,10 @@ struct WireGuardDetailView: View {
                 Button("Replace…", action: replace).controlSize(.small)
             }
             GridRow {
+                label("Tunnel check")
+                TunnelCheckRow(tunnel: tunnel).id(tunnel.id)
+            }
+            GridRow {
                 label("Local proxy")
                 LocalProxyRow(exitID: tunnel.id, exitName: tunnel.name)
             }
@@ -578,6 +586,10 @@ struct ProxyLinkDetailView: View {
                 }
             }
             GridRow {
+                label("Tunnel check")
+                TunnelCheckRow(tunnel: tunnel).id(tunnel.id)
+            }
+            GridRow {
                 label("Local proxy")
                 LocalProxyRow(exitID: tunnel.id, exitName: tunnel.name)
             }
@@ -679,6 +691,100 @@ struct DefaultExitToggle: View {
             .font(.system(size: 11))
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+private struct TunnelCheckRow: View {
+    private enum Mode { case inherit, custom, disabled }
+
+    @Environment(AppModel.self) private var model
+    let tunnel: Tunnel
+    @State private var mode: Mode = .inherit
+    @State private var url = ""
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Picker("Tunnel check", selection: Binding(get: { mode }, set: select)) {
+                Text("Default").tag(Mode.inherit)
+                Text("Custom").tag(Mode.custom)
+                Text("Disabled").tag(Mode.disabled)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .fixedSize()
+            switch mode {
+            case .inherit:
+                Text("Uses the check in General settings.").font(.caption).foregroundStyle(
+                    .secondary)
+            case .disabled:
+                Text("Skips periodic checks and automatic group selection for this tunnel.")
+                    .font(.caption).foregroundStyle(.secondary)
+            case .custom:
+                HStack {
+                    TextField("https://example.com/health", text: $url)
+                        .onSubmit(save)
+                        .onChange(of: url) { _, _ in error = nil }
+                    Button("Save", action: save)
+                        .disabled(tunnel.probeOverride == .custom(url))
+                }
+                if let error {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                } else if tunnel.probeOverride != .custom(url) {
+                    Text(
+                        "Press Return or Save to apply. The previous check stays active until saved."
+                    )
+                    .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("Only this URL is checked. No fallback.").font(.caption).foregroundStyle(
+                        .secondary)
+                }
+            }
+        }
+        .onChange(of: tunnel.probeOverride, initial: true) { _, policy in
+            error = nil
+            switch policy {
+            case .custom(let value):
+                mode = .custom
+                url = value
+            case .disabled:
+                mode = .disabled
+                url = ""
+            case nil:
+                mode = .inherit
+                url = ""
+            }
+        }
+    }
+
+    private func select(_ value: Mode) {
+        mode = value
+        error = nil
+        switch value {
+        case .inherit: apply(nil)
+        case .disabled: apply(.disabled)
+        case .custom: break
+        }
+    }
+
+    private func save() {
+        switch ProbeURLValidation.validate(url) {
+        case .success(let normalized):
+            url = normalized
+            error = nil
+            apply(.custom(normalized))
+        case .failure(let issue):
+            error = issue.description
+        }
+    }
+
+    private func apply(_ value: TunnelProbe?) {
+        model.update { store in
+            guard let index = store.tunnels.firstIndex(where: { $0.id == tunnel.id }) else {
+                return
+            }
+            store.tunnels[index].probeOverride = value
         }
     }
 }

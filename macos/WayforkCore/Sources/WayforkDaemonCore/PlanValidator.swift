@@ -104,6 +104,17 @@ public enum PlanValidator {
         {
             throw .planInvalid(reason: "probeURL is invalid: \(error.description)")
         }
+        let routed = Set(plan.routedTunnelIDs)
+        for (id, policy) in plan.probeOverrides {
+            guard isTunnelID(id), routed.contains(id) else {
+                throw .planInvalid(reason: "probeOverrides requires a routed tunnel ID")
+            }
+            if case .custom(let url) = policy,
+                case .failure(let error) = ProbeURLValidation.validate(url)
+            {
+                throw .planInvalid(reason: "Invalid tunnel probe URL: \(error.description)")
+            }
+        }
         for id in plan.groupPolicies.keys.sorted() {
             guard isTunnelID(id) else {
                 throw .planInvalid(reason: "groupPolicies key \"\(id)\" is not a lowercase UUID")

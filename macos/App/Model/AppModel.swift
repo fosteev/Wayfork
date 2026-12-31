@@ -258,6 +258,7 @@ final class AppModel {
 
     /// Latest probe of a tunnel (F14); nil before the first round or without a fresh sample.
     func latency(for tunnel: Tunnel) -> LatencySample? {
+        guard tunnel.probeOverride != .disabled else { return nil }
         guard desiredOn, tunnel.isEnabled else { return nil }
         if case .openVPN = tunnel.kind, tunnelState(tunnel.id)?.isConnected != true { return nil }
         return latencySamples[tunnel.id.uuidString.lowercased()]

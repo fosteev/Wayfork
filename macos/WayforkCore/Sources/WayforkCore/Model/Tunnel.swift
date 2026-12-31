@@ -373,6 +373,12 @@ extension TunnelKind: Codable {
     }
 }
 
+/// Absence inherits the global check, including its default fallback behavior.
+public enum TunnelProbe: Codable, Hashable, Sendable {
+    case custom(String)
+    case disabled
+}
+
 public struct Tunnel: Codable, Sendable, Hashable, Identifiable {
     /// Maximum number of tunnels; also the number of OpenVPN interface slots.
     public static let maxSlots = 32
@@ -394,6 +400,7 @@ public struct Tunnel: Codable, Sendable, Hashable, Identifiable {
     public var createdAt: Date
     /// F17: a loopback port that sends an app through this tunnel; nil = never turned on.
     public var localProxy: LocalProxy?
+    public var probeOverride: TunnelProbe?
 
     public init(
         id: UUID = UUID(),

@@ -38,7 +38,7 @@ actor LatencyProber {
     private var groups: GroupSource = { [:] }
     private var activeEndpoint: ClashAPIEndpoint?
     /// Normalized custom HTTPS probe URL; nil means default Cloudflare primary + Google fallback.
-    private var probeURL: String?
+    private var checks = TunnelChecks()
     private var round: Task<Void, Never>?
     private var generation = 0
     private var onDemandInFlight = false
@@ -72,18 +72,21 @@ actor LatencyProber {
     /// Updates the custom probe URL live (D5/D6). If the normalized value changed, resets
     /// sticky fallback states and failure streaks (along with old-endpoint histories) and
     /// immediately starts a fresh round when already running.
-    func setProbeURL(_ url: String?) {
+    func setProbeURL(_ url: String?, overrides: [String: TunnelProbe]) {
         let normalized: String?
         if let url, case .success(let valid) = ProbeURLValidation.validate(url) {
             normalized = valid
         } else {
             normalized = nil
         }
-        guard normalized != probeURL else { return }
-        probeURL = normalized
-        tracker.clear()
+        let next = TunnelChecks(globalURL: normalized, overrides: overrides)
+        guard next != checks else { return }
+        tracker.retain(
+            tunnels: Set(
+                tracker.samples.keys.filter { checks.policy(for: $0) == next.policy(for: $0) }))
+        checks = next
         if let endpoint = activeEndpoint {
-            start(endpoint, onlyMissing: false)
+            start(endpoint, onlyMissing: true)
         }
     }
 
@@ -185,14 +188,15 @@ actor LatencyProber {
     private func probeRound(
         _ endpoint: ClashAPIEndpoint, generation: Int, onlyMissing: Bool = false
     ) async {
-        let ids = await tunnels()
+        let candidates = await tunnels()
         guard generation == self.generation, round != nil else { return }
+        let ids = checks.targets(candidates)
         tracker.retain(tunnels: Set(ids))
         let targets = onlyMissing ? ids.filter { tracker.samples[$0] == nil } : ids
-        let customURL = probeURL
         var roundLatencies: [String: Int] = [:]
         for id in targets {
             guard generation == self.generation, round != nil else { return }
+            let customURL = checks.url(for: id)
             let outcome = await probe(
                 tunnel: id, customURL: customURL, at: endpoint, generation: generation)
             guard generation == self.generation, round != nil else { return }
@@ -234,7 +238,7 @@ actor LatencyProber {
             }
         }
         await selectGroups(
-            endpoint, roundLatencies: roundLatencies, customURL: customURL, generation: generation)
+            endpoint, roundLatencies: roundLatencies, generation: generation)
     }
 
     /// After a round, points every routed group at its wanted member (*first live* or
@@ -243,7 +247,6 @@ actor LatencyProber {
     private func selectGroups(
         _ endpoint: ClashAPIEndpoint,
         roundLatencies: [String: Int],
-        customURL: String?,
         generation: Int
     ) async {
         let groups = await groups()
@@ -272,8 +275,11 @@ actor LatencyProber {
                     }
                 }
                 guard !groupLatencies.isEmpty else { continue }
-                var sameEndpoint = true
-                if customURL == nil {
+                // Never align custom checks against a public fallback. With dissimilar
+                // targets, GroupSelection uses reachability instead of comparing timings.
+                let urls = Set(groupLatencies.keys.map { checks.url(for: $0) })
+                var sameEndpoint = urls.count == 1
+                if sameEndpoint && urls.contains(nil) {
                     let endpoints = tracker.fallback.lastEndpoint
                     sameEndpoint = groupLatencies.keys.allSatisfy { endpoints[$0] != nil }
                     if sameEndpoint,

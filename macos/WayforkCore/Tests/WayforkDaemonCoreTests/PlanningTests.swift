@@ -473,3 +473,37 @@ private func proxyConfig(_ inbounds: [(tag: String, listen: String, port: Int)])
     badKey.groupPolicies = ["not-a-uuid": .firstLive]
     #expect(reason(validationError(badKey)).contains("UUID"))
 }
+
+@Test func tunnelChecksResolveOverridesBeforeGlobalDefaults() {
+    let custom = "https://internal.example/health"
+    let checks = TunnelChecks(
+        globalURL: "https://shared.example/", overrides: [idA: .disabled, idB: .custom(custom)])
+    #expect(checks.targets([idA, idB, "other"]) == [idB, "other"])
+    #expect(checks.url(for: idB) == custom)
+    #expect(checks.url(for: "other") == "https://shared.example/")
+    #expect(TunnelChecks().targets([idA, idB]) == [idA, idB])
+    #expect(TunnelChecks().policy(for: idA) == nil)
+}
+
+@Test func tunnelProbePlanValidationAndHash() throws {
+    var p = plan(
+        [],
+        config: """
+            {"outbounds":[{"tag":"t-\(idA)"}],"endpoints":[{"tag":"t-\(idB)"}]}
+            """)
+    let original = p.planHash
+    p.probeOverrides = [idA: .disabled, idB: .custom("https://internal.example/")]
+    #expect(validationError(p) == nil)
+    #expect(p.planHash != original)
+    let hash = p.planHash
+    let decoded = try JSONDecoder().decode(RuntimePlan.self, from: JSONEncoder().encode(p))
+    #expect(decoded.probeOverrides == p.probeOverrides)
+    p.probeOverrides = [idB: .custom("https://internal.example/"), idA: .disabled]
+    #expect(p.planHash == hash)
+    p.probeOverrides[idB] = .custom("http://internal.example/")
+    #expect(reason(validationError(p)).contains("probe URL"))
+    p.probeOverrides = [UUID().uuidString.lowercased(): .disabled]
+    #expect(reason(validationError(p)).contains("routed tunnel"))
+    p.probeOverrides = [:]
+    #expect(p.planHash == original)
+}

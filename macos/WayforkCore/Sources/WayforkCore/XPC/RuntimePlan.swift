@@ -25,6 +25,7 @@ public struct RuntimePlan: Codable, Sendable, Hashable {
     public var overrideSystemDNS: Bool
     /// Optional custom HTTPS probe URL; nil uses Cloudflare primary + Google fallback.
     public var probeURL: String?
+    public var probeOverrides: [String: TunnelProbe]
     /// Per-group policy keyed by lowercase group UUID; omitted when empty for backward compatibility.
     public var groupPolicies: [String: GroupPolicy]
 
@@ -37,6 +38,7 @@ public struct RuntimePlan: Codable, Sendable, Hashable {
         logLevel: LogLevel = .info,
         overrideSystemDNS: Bool = true,
         probeURL: String? = nil,
+        probeOverrides: [String: TunnelProbe] = [:],
         groupPolicies: [String: GroupPolicy] = [:]
     ) {
         self.version = version
@@ -47,12 +49,13 @@ public struct RuntimePlan: Codable, Sendable, Hashable {
         self.logLevel = logLevel
         self.overrideSystemDNS = overrideSystemDNS
         self.probeURL = probeURL
+        self.probeOverrides = probeOverrides
         self.groupPolicies = groupPolicies
     }
 
     private enum CodingKeys: String, CodingKey {
         case version, singBox, openVPN, xray, autoReconnect, logLevel, overrideSystemDNS
-        case probeURL, groupPolicies
+        case probeURL, probeOverrides, groupPolicies
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -66,6 +69,9 @@ public struct RuntimePlan: Codable, Sendable, Hashable {
         try c.encode(overrideSystemDNS, forKey: .overrideSystemDNS)
         if let probeURL, !probeURL.isEmpty {
             try c.encode(probeURL, forKey: .probeURL)
+        }
+        if !probeOverrides.isEmpty {
+            try c.encode(probeOverrides, forKey: .probeOverrides)
         }
         if !groupPolicies.isEmpty {
             try c.encode(groupPolicies, forKey: .groupPolicies)
@@ -82,6 +88,8 @@ public struct RuntimePlan: Codable, Sendable, Hashable {
         logLevel = try c.decodeIfPresent(LogLevel.self, forKey: .logLevel) ?? .info
         overrideSystemDNS = try c.decodeIfPresent(Bool.self, forKey: .overrideSystemDNS) ?? true
         probeURL = try c.decodeIfPresent(String.self, forKey: .probeURL)
+        probeOverrides =
+            try c.decodeIfPresent([String: TunnelProbe].self, forKey: .probeOverrides) ?? [:]
         groupPolicies =
             try c.decodeIfPresent([String: GroupPolicy].self, forKey: .groupPolicies) ?? [:]
     }
@@ -142,6 +150,13 @@ public struct RuntimePlan: Codable, Sendable, Hashable {
         parts.append("overrideSystemDNS=\(overrideSystemDNS)")
         if let probeURL, !probeURL.isEmpty {
             parts.append("probeURL=\(probeURL)")
+        }
+        for id in probeOverrides.keys.sorted() {
+            switch probeOverrides[id] {
+            case .custom(let url): parts.append("probe-\(id)=\(url)")
+            case .disabled: parts.append("probe-\(id)=disabled")
+            case nil: break
+            }
         }
         if !groupPolicies.isEmpty {
             parts.append(
