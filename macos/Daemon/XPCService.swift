@@ -78,6 +78,13 @@ final class DaemonService: NSObject, WayforkDaemonXPC, @unchecked Sendable {
         Task { reply(Self.encode(await supervisor.stop())) }
     }
 
+    func submitOTP(
+        tunnelID: String, challenge: String, code: String,
+        _ reply: @escaping @Sendable (Data) -> Void
+    ) {
+        let supervisor = supervisor
+        Task { reply(Self.encode(await supervisor.submitOTP(tunnelID, challenge, code))) }
+    }
     func reconnect(tunnelID: String, _ reply: @escaping @Sendable (Data) -> Void) {
         let supervisor = supervisor
         Task { reply(Self.encode(await supervisor.reconnect(tunnelID: tunnelID))) }

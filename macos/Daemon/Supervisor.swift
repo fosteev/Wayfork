@@ -8,6 +8,7 @@ import WayforkDaemonCore
 enum SupervisorEvent: Sendable {
     case engine(EngineState)
     case tunnel(id: String, state: TunnelState)
+    case otp(String, String?)
     case discoveredDNS(id: String, servers: [String])
     case resolverOverride(ResolverOverrideState)
 }
@@ -126,6 +127,10 @@ actor Supervisor {
         case .tunnel(let id, let state):
             guard sessions[id] != nil || xraySessions[id] != nil else { return }
             status.tunnels[id] = state
+        case .otp(let id, let token):
+            guard sessions[id] != nil else { return }
+            if status.otpChallenges == nil { status.otpChallenges = [:] }
+            status.otpChallenges?[id] = token
         case .discoveredDNS(let id, let servers):
             guard sessions[id] != nil else { return }
             status.discoveredDNS[id] = servers
@@ -185,6 +190,12 @@ actor Supervisor {
         }
     }
 
+    func submitOTP(_ id: String, _ token: String, _ code: String) async -> ApplyResult {
+        guard let session = sessions[id], await session.answer(token, code) else {
+            return .failure(.internalError(message: "OTP expired or invalid"))
+        }
+        return .success
+    }
     func reconnect(tunnelID: String) async -> ApplyResult {
         await prober.retry(tunnel: tunnelID)
         return await serialized {
@@ -451,6 +462,7 @@ actor Supervisor {
         for id in ids {
             status.tunnels[id] = nil
             status.discoveredDNS[id] = nil
+            status.otpChallenges?[id] = nil
         }
         await withTaskGroup(of: Void.self) { group in
             for session in stopping {

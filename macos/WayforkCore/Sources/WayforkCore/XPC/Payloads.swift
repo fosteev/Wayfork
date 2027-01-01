@@ -70,6 +70,7 @@ public struct RuntimeStatus: Codable, Sendable, Hashable {
     /// `RuntimePlan.planHash` of the last applied plan.
     public var planHash: String?
     /// Last `dhcp-option DNS` values pushed by each OpenVPN server, by tunnel id.
+    public var otpChallenges: [String: String]?
     public var discoveredDNS: [String: [String]]
     /// F12: whether the system resolver currently points at the TUN.
     public var resolverOverride: ResolverOverrideState
@@ -94,7 +95,8 @@ public struct RuntimeStatus: Codable, Sendable, Hashable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case engine, tunnels, planHash, discoveredDNS, resolverOverride, proxyPortInUse
+        case otpChallenges, engine, tunnels, planHash, discoveredDNS, resolverOverride,
+            proxyPortInUse
     }
 
     public init(from decoder: Decoder) throws {
@@ -102,6 +104,7 @@ public struct RuntimeStatus: Codable, Sendable, Hashable {
         engine = try c.decode(EngineState.self, forKey: .engine)
         tunnels = try c.decode([String: TunnelState].self, forKey: .tunnels)
         planHash = try c.decodeIfPresent(String.self, forKey: .planHash)
+        otpChallenges = try c.decodeIfPresent([String: String].self, forKey: .otpChallenges)
         discoveredDNS =
             try c.decodeIfPresent([String: [String]].self, forKey: .discoveredDNS) ?? [:]
         resolverOverride =

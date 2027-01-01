@@ -12,6 +12,21 @@ extension AppModel {
     // MARK: - OpenVPN
 
     /// Presents the file picker and imports the chosen profile.
+    func addFortinet(_ name: String, _ gateway: FortiGateway, _ login: Credentials) -> Bool {
+        guard let slot = store.nextFreeSlot(), gateway.accepts(login) else { return false }
+        let tunnel = Tunnel(
+            name: uniqueName(name), isEnabled: false, slot: slot, kind: .openVPN(gateway.meta))
+        do {
+            try secrets.write(gateway.marker, for: .ovpn(tunnel.id))
+            try secrets.writeCredentials(login, for: tunnel.id)
+        } catch {
+            try? secrets.deleteAll(for: tunnel.id)
+            return false
+        }
+        update { $0.tunnels.append(tunnel) }
+        expandedTunnelID = tunnel.id
+        return true
+    }
     func importOpenVPNFromPicker() async {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [AppModel.ovpnType, .text, .plainText]

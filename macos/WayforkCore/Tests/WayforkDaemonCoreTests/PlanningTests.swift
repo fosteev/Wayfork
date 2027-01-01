@@ -473,3 +473,51 @@ private func proxyConfig(_ inbounds: [(tag: String, listen: String, port: Int)])
     badKey.groupPolicies = ["not-a-uuid": .firstLive]
     #expect(reason(validationError(badKey)).contains("UUID"))
 }
+
+@Test func fortinetGatewayParsing() throws {
+    let g = try #require(FortiGateway("https://vpn.example.org/demo", port: "10444"))
+    #expect(g.realm == "demo" && g.port == 10444)
+    #expect(g == FortiGateway("vpn.example.org:10444/demo"))
+    #expect(FortiGateway("vpn.example.org")?.port == 443)
+    for bad in [
+        "http://vpn.example.org", "https://x@y", "x/y/z", "-x", "x#demo", "x:0", "x?secret",
+        "x/%20", "x\nuser", "x:65536", "x/..",
+    ] { #expect(FortiGateway(bad) == nil) }
+    for sep in [UInt8(0), 10, 13] {
+        let invalid = Credentials(username: "x", password: "x" + String(UnicodeScalar(sep)) + "123")
+        let allowed = g.accepts(invalid)
+        #expect(!allowed)
+    }
+    #expect(!g.accepts(.init(username: "x", password: String(repeating: "x", count: 257))))
+}
+@Test func fortinetPlanAndValidation() throws {
+    let g = try #require(FortiGateway("vpn.example.org:10444/demo"))
+    let t = Tunnel(name: "Office", slot: 2, kind: .openVPN(g.meta))
+    let s = PlanSecrets(
+        openVPNConfigs: [t.id: g.marker],
+        credentials: [t.id: .init(username: "test", password: "secret-placeholder")])
+    let built = RuntimePlanBuilder.build(
+        store: Store(tunnels: [t]), secrets: s, bundlePath: "/Applications/Wayfork.app"
+    ).plan
+    let restored = try JSONDecoder().decode(RuntimePlan.self, from: JSONEncoder().encode(built))
+    var r = try #require(restored.openVPN.first)
+    #expect(r.fortinet == g && r.interface == "ppp102")
+    #expect(validationError(restored) == nil)
+    #expect(restored.singBox.config.contains("ppp102"))
+    #expect(restored.singBox.config.contains("openfortivpn"))
+    #expect(!restored.singBox.config.contains("secret-placeholder"))
+    r.interface = "utun101"
+    #expect(validationError(plan([r])) != nil)
+    r.interface = "ppp102"
+    r.config = "invalid"
+    #expect(validationError(plan([r])) != nil)
+    r.config = g.marker
+    r.credentials = nil
+    #expect(validationError(plan([r])) != nil)
+}
+@Test func fortinetChallengeStatus() throws {
+    var status = RuntimeStatus()
+    status.otpChallenges = [idA: "test-challenge"]
+    let restored = try JSONDecoder().decode(RuntimeStatus.self, from: JSONEncoder().encode(status))
+    #expect(restored.otpChallenges?[idA] == "test-challenge")
+}

@@ -593,7 +593,7 @@ public enum StatusText {
 
     public static func typeBadge(_ kind: TunnelKind) -> String {
         switch kind {
-        case .openVPN: "OpenVPN"
+        case .openVPN(let meta): meta.fortinet == nil ? "OpenVPN" : "Fortinet SSL-VPN"
         case .vless: "VLESS"
         case .wireGuard: "WireGuard"
         case .shadowsocks: "Shadowsocks"

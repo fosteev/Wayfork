@@ -77,7 +77,14 @@ public enum PlanValidator {
             guard ids.insert(runtime.id).inserted else {
                 throw .planInvalid(reason: "duplicate tunnel id \(runtime.id)")
             }
-            guard InterfaceName.isOpenVPNInterface(runtime.interface) else {
+            if let g = runtime.fortinet {
+                guard g.accepts(runtime.credentials), runtime.config == g.marker,
+                    runtime.keyPassphrase == nil,
+                    (0..<Tunnel.maxSlots).contains(where: { runtime.interface == "ppp\(100+$0)" })
+                else {
+                    throw .planInvalid(reason: "Invalid Fortinet gateway, login or PPP interface")
+                }
+            } else if !InterfaceName.isOpenVPNInterface(runtime.interface) {
                 throw .planInvalid(
                     reason:
                         "interface \"\(runtime.interface)\" of tunnel \(runtime.id) is outside utun\(InterfaceName.openVPNUnits.lowerBound)…utun\(InterfaceName.openVPNUnits.upperBound - 1)"

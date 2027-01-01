@@ -286,6 +286,7 @@ public struct OpenVPNRuntime: Codable, Sendable, Hashable, Identifiable {
     public var interface: String
     /// Sanitized `.ovpn` body with inline certs/keys.
     public var config: String
+    public var fortinet: FortiGateway?
     public var credentials: Credentials?
     public var keyPassphrase: String?
     /// Hash of `config` + credentials + passphrase: any change restarts the process.

@@ -88,3 +88,12 @@ on macOS, `<install folder>\licenses\` on Windows.
 
 Flutter/Dart packages used by the Windows app are listed in `windows/app/pubspec.lock`
 and carry their own licences. The macOS app has no third-party Swift packages.
+
+## Optional Fortinet SSL-VPN helper (macOS)
+
+The opt-in build uses [openfortivpn 1.24.2](https://github.com/adrienverge/openfortivpn/tree/decb38238e110bb144e866921f6c8245958aebae)
+under GPLv3 with its OpenSSL exception. The build script pins the source commit,
+applies the changes in scripts/fortinet/ and links Homebrew OpenSSL 3 statically.
+The helper uses macOS trust evaluation and a private pipe for login and OTP.
+The build copies both projects' license notices into the bundle. Include the
+corresponding source and modifications when distributing builds with this helper.
