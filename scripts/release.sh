@@ -174,7 +174,11 @@ chmod 755 "$APP/$BIN_REL/wayforkctl"
 # runtime, secure timestamp, identifiers kept.
 
 log "Signing"
-for bin in sing-box openvpn xray wayforkctl; do
+sign_bins=(sing-box openvpn xray wayforkctl)
+if [[ -x "$APP/$BIN_REL/openfortivpn" ]]; then
+    sign_bins+=(openfortivpn)
+fi
+for bin in "${sign_bins[@]}"; do
     [[ -x "$APP/$BIN_REL/$bin" ]] || die "$bin is not in the bundle"
     codesign --force --sign "$IDENTITY" --options runtime --timestamp \
         --identifier "com.wayfork.bin.$bin" "$APP/$BIN_REL/$bin"
@@ -186,8 +190,9 @@ codesign --force --sign "$IDENTITY" --options runtime --timestamp \
 
 log "Verifying"
 codesign --verify --deep --strict --verbose=1 "$APP"
-for path in "$APP" "$APP/$DAEMON_REL" "$APP/$BIN_REL/sing-box" "$APP/$BIN_REL/openvpn" \
-    "$APP/$BIN_REL/xray" "$APP/$BIN_REL/wayforkctl"; do
+verify_paths=("$APP" "$APP/$DAEMON_REL")
+for bin in "${sign_bins[@]}"; do verify_paths+=("$APP/$BIN_REL/$bin"); done
+for path in "${verify_paths[@]}"; do
     codesign --verify --strict "$path"
     # Capture first: `grep -q` closing the pipe early would fail the pipeline under pipefail.
     INFO="$(codesign -dvv "$path" 2>&1)"

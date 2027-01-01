@@ -128,6 +128,14 @@ under `%LOCALAPPDATA%\Wayfork` are kept.
 |---|---|
 | ![macOS Settings › Tunnels](docs/screenshots/settings-tunnels.png) | ![Windows Tunnels](docs/screenshots/windows/tunnels.png) |
 
+- **Fortinet SSL-VPN** (optional, Apple Silicon, macOS 26+ with pppd).
+  Install Homebrew openssl@3 and run `scripts/build-fortinet.sh` before building
+  the app. Run `scripts/build-fortinet.sh --test` for the local TLS/OTP test.
+  In *+ Add › Fortinet SSL-VPN*, enter the HTTPS gateway including any realm
+  (e.g. `https://vpn.example.org/team`), port and login. Assign rules, enable
+  the tunnel and keep Tunnels open to enter the numeric OTP when prompted.
+  Use Reconnect to retry. SSO, push approval, client certificates and IPsec
+  are outside this implementation.
 - **OpenVPN** — *+ Add › OpenVPN…*, or drop a `.ovpn` onto the window. Inline
   `<ca>`/`<cert>`/`<key>` blocks work as they are; a profile that needs a username/password
   asks once. `up`/`down` scripts are never executed, and routes pushed by the server are

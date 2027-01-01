@@ -10,7 +10,10 @@ import Foundation
     func apply(_ plan: Data, _ reply: @escaping @Sendable (Data) -> Void)
     /// → `ApplyResult`; returns after every child exited or was killed.
     func stop(_ reply: @escaping @Sendable (Data) -> Void)
-    /// → `ApplyResult`; resets backoff and restarts one OpenVPN tunnel.
+    /// Respond once to the current Fortinet challenge for this tunnel.
+    func submitOTP(
+        tunnelID: String, challenge: String, code: String,
+        _ reply: @escaping @Sendable (Data) -> Void)
     func reconnect(tunnelID: String, _ reply: @escaping @Sendable (Data) -> Void)
     /// → `RuntimeStatus`
     func getStatus(_ reply: @escaping @Sendable (Data) -> Void)

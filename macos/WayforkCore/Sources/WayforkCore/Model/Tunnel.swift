@@ -21,8 +21,62 @@ public enum TunnelDNS: Codable, Sendable, Hashable {
     case custom(servers: [String])
 }
 
+/// HTTPS gateway. Only a single, literal FortiGate realm is supported.
+public struct FortiGateway: Codable, Sendable, Hashable {
+    public let host: String
+    public let port: Int
+    public let realm: String
+    public var marker: String { "wayfork-fortinet-v1 https://\(host):\(port)/\(realm)" }
+    public init?(_ value: String, port override: String = "") {
+        let raw = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let url = raw.contains("://") ? raw : "https://" + raw
+        guard url.utf8.count <= 350, url.utf8.allSatisfy({ $0 > 32 && $0 < 127 }),
+            !url.contains("%"), !url.contains("\\"),
+            let c = URLComponents(string: url), c.scheme?.lowercased() == "https",
+            let h = c.host?.lowercased(), c.user == nil, c.password == nil, c.query == nil,
+            c.fragment == nil,
+            !h.isEmpty, h.count <= 253,
+            h.split(separator: ".", omittingEmptySubsequences: false).allSatisfy({ part in
+                !part.isEmpty && part.count <= 63 && part.first != "-" && part.last != "-"
+                    && part.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" })
+            }), override.isEmpty || (override.allSatisfy({ $0.isNumber }) && Int(override) != nil),
+            let n = Int(override) ?? c.port ?? Optional(443), (1...65535).contains(n),
+            c.port == nil || c.port == n
+        else { return nil }
+        let r = String(c.path.dropFirst())
+        guard r.count <= 63, r != ".", r != "..",
+            r.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0)) })
+        else { return nil }
+        host = h
+        port = n
+        realm = r
+    }
+    public func accepts(_ login: Credentials?) -> Bool {
+        guard let login, self == FortiGateway("https://\(host):\(port)/\(realm)") else {
+            return false
+        }
+        guard login.username.utf8.count <= 64, login.password.utf8.count <= 256 else {
+            return false
+        }
+        for field in [login.username, login.password] {
+            if field.isEmpty || field.rangeOfCharacter(from: .controlCharacters) != nil {
+                return false
+            }
+        }
+        return true
+    }
+    public var meta: OpenVPNMeta {
+        var m = OpenVPNMeta(
+            remotes: [Remote(host: host, port: port, proto: "tcp")], needsCredentials: true,
+            needsKeyPassphrase: false, configHash: Hashing.sha256Hex(marker))
+        m.fortinet = self
+        return m
+    }
+}
+
 /// OpenVPN tunnel metadata. The sanitized config body itself lives in Keychain.
 public struct OpenVPNMeta: Codable, Sendable, Hashable {
+    public var fortinet: FortiGateway?
     public var remotes: [Remote]
     public var needsCredentials: Bool
     public var needsKeyPassphrase: Bool
@@ -439,6 +493,7 @@ public struct Tunnel: Codable, Sendable, Hashable, Identifiable {
     /// `utun<101 + slot>` for OpenVPN tunnels; native tunnels have no system interface.
     public var interfaceName: String? {
         guard kind.isOpenVPN else { return nil }
+        if kind.openVPN?.fortinet != nil { return "ppp\(100 + slot)" }
         return "utun\(Tunnel.firstOpenVPNInterfaceUnit + slot)"
     }
 

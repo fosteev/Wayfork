@@ -31,13 +31,20 @@ if [ ! -x "$SRC/sing-box" ] || [ ! -x "$SRC/openvpn" ] || [ ! -x "$SRC/xray" ]; 
 fi
 
 mkdir -p "$DST"
-for bin in sing-box openvpn xray; do
+bins="sing-box openvpn xray"
+if [ -x "$SRC/openfortivpn" ]; then
+    bins="$bins openfortivpn"
+    cp "$SRC"/openfortivpn-*.txt "$LICENSES_DST/"
+else
+    rm -f "$DST/openfortivpn"
+fi
+for bin in $bins; do
     cp -f "$SRC/$bin" "$DST/$bin"
     chmod 755 "$DST/$bin"
 done
 
 if [ "${CODE_SIGNING_ALLOWED:-NO}" = "YES" ] && [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]; then
-    for bin in sing-box openvpn xray; do
+    for bin in $bins; do
         codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" \
             --options runtime --timestamp=none \
             --identifier "com.wayfork.bin.$bin" \

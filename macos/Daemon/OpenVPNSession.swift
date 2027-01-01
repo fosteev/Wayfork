@@ -48,7 +48,115 @@ actor OpenVPNSession {
     }
 
     var id: String { runtime.id }
-    var state: TunnelState { reducer.state }
+    var state: TunnelState { fortiState ?? reducer.state }
+    private var fortiState: TunnelState?
+    private var helper: Process?
+    private var writer: FileHandle?
+    private var challenge: String?
+    private var stage = "Check the gateway, port and TLS certificate."
+    private func publish(_ value: TunnelState) {
+        fortiState = value
+        events.yield(.tunnel(id: id, state: value))
+    }
+    private func request(_ token: String?) {
+        challenge = token
+        events.yield(.otp(id, token))
+    }
+    func answer(_ token: String, _ code: String) -> Bool {
+        guard challenge == token, let writer, !code.isEmpty, code.utf8.count <= 64,
+            code.utf8.allSatisfy({ (48...57).contains($0) })
+        else { return false }
+        request(nil)
+        do {
+            try writer.write(contentsOf: Data((code + "\n").utf8))
+            return true
+        } catch { return false }
+    }
+    private func startForti(_ gateway: FortiGateway) throws(DaemonError) {
+        let path = env.binDirectory + "/openfortivpn"
+        try BinaryValidator.validate(path: path, name: "openfortivpn", teamID: env.teamID)
+        guard #available(macOS 26.0, *), let login = runtime.credentials, gateway.accepts(login),
+            helper == nil,
+            FileManager.default.isExecutableFile(atPath: "/usr/sbin/pppd"),
+            if_nametoindex(runtime.interface) == 0
+        else {
+            throw .internalError(
+                message: "Fortinet needs macOS 26+, pppd, valid login and a free PPP unit")
+        }
+        let p = Process(), input = Pipe(), output = Pipe()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments =
+            ["--config=", "--ca-file=/etc/ssl/cert.pem"]
+            + (gateway.realm.isEmpty ? [] : ["--realm=" + gateway.realm]) + [
+                "\(gateway.host):\(gateway.port)"
+            ]
+        p.environment = [
+            "PATH": "/usr/bin:/usr/sbin:/bin:/sbin",
+            "WAYFORK_UNIT": String(runtime.interface.dropFirst(3)), "OPENSSL_CONF": "/dev/null",
+            "SSL_CERT_DIR": "/var/empty", "SSL_CERT_FILE": "/etc/ssl/cert.pem",
+        ]
+        p.standardInput = input
+        p.standardOutput = output
+        p.standardError = FileHandle.nullDevice
+        do {
+            try p.run()
+            try input.fileHandleForWriting.write(
+                contentsOf: Data((login.username + "\n" + login.password + "\n").utf8))
+        } catch {
+            if p.isRunning { p.terminate() }
+            throw .internalError(message: "Could not start Fortinet helper")
+        }
+        stopping = false
+        generation += 1
+        let ticket = generation
+        helper = p
+        writer = input.fileHandleForWriting
+        stage = "Check the gateway, port and TLS certificate."
+        publish(.connecting(attempt: 1))
+        let reader = output.fileHandleForReading
+        Task.detached { [weak self] in
+            do {
+                for try await line in reader.bytes.lines { await self?.receiveForti(line, ticket) }
+            } catch {}
+            await self?.receiveForti("EXIT", ticket)
+        }
+    }
+    private func receiveForti(_ line: String, _ ticket: Int) {
+        guard ticket == generation, !stopping, let p = helper else { return }
+        switch line {
+        case "WF_CERT_FAILED":
+            stage = "macOS rejected the VPN certificate or hostname. Check the gateway with IT."
+        case "WF_TLS": stage = "Check username, password, realm and OTP."
+        case "WF_AUTH": stage = "Authenticated. Check PPP availability and VPN allocation."
+        case "WF_OTP": request(UUID().uuidString)
+        case "EXIT":
+            if p.isRunning { p.terminate() }
+            helper = nil
+            writer = nil
+            request(nil)
+            publish(.failed(reason: "Fortinet disconnected. " + stage, permanent: true))
+        default:
+            let fields = line.split(separator: " ").map(String.init)
+            guard fields.count == 5, fields[0] == "WF_UP", fields[1] == runtime.interface,
+                if_nametoindex(runtime.interface) != 0
+            else { return }
+            stage = "Session ended. Reconnect for a new OTP."
+            let dns = fields.suffix(2).filter { $0 != "0.0.0.0" && $0 != "255.255.255.255" }
+            events.yield(.discoveredDNS(id: id, servers: Array(dns)))
+            publish(.connected(since: Date(), ip: fields[2], interface: runtime.interface))
+        }
+    }
+    private func stopForti() async {
+        generation += 1
+        request(nil)
+        try? writer?.close()
+        writer = nil
+        guard let p = helper else { return }
+        if p.isRunning { p.terminate() }
+        for _ in 0..<50 where p.isRunning { try? await Task.sleep(for: .milliseconds(100)) }
+        if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+        helper = nil
+    }
     private var source: String { "openvpn:\(runtime.id)" }
 
     // MARK: - Lifecycle
@@ -56,6 +164,10 @@ actor OpenVPNSession {
     /// Writes the config and spawns the first attempt. Throws only for problems that no
     /// retry would fix (untrusted binary, unwritable run directory).
     func start() async throws(DaemonError) {
+        if let gateway = runtime.fortinet {
+            try startForti(gateway)
+            return
+        }
         try BinaryValidator.validate(path: env.openVPNPath, name: "openvpn", teamID: env.teamID)
         do {
             try AtomicFile.write(
@@ -70,6 +182,10 @@ actor OpenVPNSession {
 
     func stop() async {
         stopping = true
+        if runtime.fortinet != nil {
+            await stopForti()
+            return
+        }
         restartTask?.cancel()
         restartTask = nil
         connectTask?.cancel()
@@ -93,6 +209,13 @@ actor OpenVPNSession {
     /// User-initiated: kill the current attempt, reset backoff, start again right away —
     /// also for permanently failed tunnels and with `autoReconnect` off.
     func reconnect() async {
+        if let gateway = runtime.fortinet {
+            await stopForti()
+            do { try startForti(gateway) } catch {
+                publish(.failed(reason: "Fortinet helper unavailable", permanent: true))
+            }
+            return
+        }
         guard !stopping else { return }
         restartTask?.cancel()
         restartTask = nil

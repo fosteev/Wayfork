@@ -212,6 +212,10 @@ public enum SingBoxConfigGenerator {
             ])
         }
         var directProcesses = [input.openVPNBinaryPath]
+        if routed.contains(where: { $0.kind.openVPN?.fortinet != nil }) {
+            directProcesses.append(
+                (input.openVPNBinaryPath as NSString).deletingLastPathComponent + "/openfortivpn")
+        }
         if let xrayPath = input.xrayBinaryPath, routed.contains(where: { $0.kind.usesXray }) {
             directProcesses.append(xrayPath)
         }

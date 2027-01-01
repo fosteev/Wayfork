@@ -82,6 +82,12 @@ final class DaemonClient {
         try await call(ApplyResult.self) { proxy, reply in proxy.stop(reply) }
     }
 
+    func submitOTP(_ id: UUID, _ token: String, _ code: String) async throws -> ApplyResult {
+        try await call(ApplyResult.self) { proxy, reply in
+            proxy.submitOTP(
+                tunnelID: id.uuidString.lowercased(), challenge: token, code: code, reply)
+        }
+    }
     func reconnect(tunnelID: UUID) async throws -> ApplyResult {
         let id = tunnelID.uuidString.lowercased()
         return try await call(ApplyResult.self) { proxy, reply in

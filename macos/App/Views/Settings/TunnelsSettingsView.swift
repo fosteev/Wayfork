@@ -5,6 +5,7 @@ import WayforkCore
 /// Settings › Tunnels: rows that expand in place (docs/design/02-ux.md, "Tunnels").
 struct TunnelsSettingsView: View {
     @Environment(AppModel.self) private var model
+    @State private var fortiSheet = false
     @State private var linkSheet: AddLinkSheet.Mode?
     @State private var wireGuardSheet: AddWireGuardSheet.Mode?
     @State private var newGroupSheet = false
@@ -19,6 +20,13 @@ struct TunnelsSettingsView: View {
                         Task { await model.importOpenVPNFromPicker() }
                     }
                     Button("Add WireGuard…") { wireGuardSheet = .add }
+                    if #available(macOS 26.0, *),
+                        let path = Bundle.main.path(
+                            forResource: "openfortivpn", ofType: nil, inDirectory: "bin"),
+                        FileManager.default.isExecutableFile(atPath: path)
+                    {
+                        Button("Fortinet SSL-VPN…") { fortiSheet = true }
+                    }
                     Button("Add from link…") { linkSheet = .add }
                 } label: {
                     Label("Add", systemImage: "plus")
@@ -71,6 +79,7 @@ struct TunnelsSettingsView: View {
             }
         }
         .padding(20)
+        .sheet(isPresented: $fortiSheet) { AddFortinetView() }
         .sheet(item: $linkSheet) { mode in
             AddLinkSheet(mode: mode)
         }
@@ -172,6 +181,14 @@ struct OpenVPNDetailView: View {
                     }
                 }
             }
+            if let token = model.status?.otpChallenges?[tunnel.id.uuidString.lowercased()],
+                meta.fortinet != nil
+            {
+                GridRow {
+                    label("One-time code")
+                    FortiOTPView(id: tunnel.id, token: token).id(token)
+                }
+            }
             if meta.needsCredentials {
                 GridRow {
                     label("Login")
@@ -205,17 +222,28 @@ struct OpenVPNDetailView: View {
                     automaticLabel: automaticLabel, mode: $dnsMode, customDNS: $customDNS,
                     error: $dnsError, focus: $focus, commit: commitDNS)
             }
-            GridRow {
-                label("File")
-                HStack(spacing: 8) {
-                    Text(
-                        "Imported \(tunnel.createdAt.formatted(date: .abbreviated, time: .omitted))"
-                    )
-                    .foregroundStyle(.secondary)
-                    Button("Replace…") {
-                        Task { await model.replaceOpenVPNConfigFromPicker(tunnelID: tunnel.id) }
+            if let g = meta.fortinet {
+                GridRow {
+                    label("Gateway")
+                    Text("\(g.host):\(g.port)/\(g.realm)").textSelection(.enabled)
+                }
+                GridRow {
+                    label("Sign-in")
+                    Text("Keep Tunnels open for the OTP prompt. Reconnect to retry.").font(.caption)
+                }
+            } else {
+                GridRow {
+                    label("File")
+                    HStack(spacing: 8) {
+                        Text(
+                            "Imported \(tunnel.createdAt.formatted(date: .abbreviated, time: .omitted))"
+                        )
+                        .foregroundStyle(.secondary)
+                        Button("Replace…") {
+                            Task { await model.replaceOpenVPNConfigFromPicker(tunnelID: tunnel.id) }
+                        }
+                        .controlSize(.small)
                     }
-                    .controlSize(.small)
                 }
             }
             GridRow {
@@ -680,5 +708,79 @@ struct DefaultExitToggle: View {
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
         }
+    }
+}
+
+private struct AddFortinetView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = "Fortinet"
+    @State private var gateway = ""
+    @State private var port = ""
+    @State private var username = ""
+    @State private var password = ""
+    @State private var failed = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Add Fortinet SSL-VPN").font(.title2)
+            Text(
+                "Requires macOS 26+ and PPP. Enter the full HTTPS gateway including the realm, if applicable."
+            ).fixedSize(horizontal: false, vertical: true)
+            Form {
+                TextField("Name", text: $name)
+                TextField("Gateway", text: $gateway, prompt: Text("https://vpn.example.org/realm"))
+                TextField("Port", text: $port, prompt: Text("From URL or 443"))
+                TextField("Username", text: $username)
+                SecureField("Password", text: $password)
+            }.textFieldStyle(.roundedBorder)
+            Text(
+                "Login saved in Keychain. Enter the one-time code when prompted after turning on the tunnel."
+            ).font(.caption).fixedSize(horizontal: false, vertical: true)
+            if failed {
+                Text("Check the gateway, port, login, free tunnel slots and Keychain access.")
+                    .foregroundStyle(.red)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Add") {
+                    guard let g = FortiGateway(gateway, port: port),
+                        model.addFortinet(
+                            name.trimmingCharacters(in: .whitespacesAndNewlines), g,
+                            Credentials(username: username, password: password))
+                    else {
+                        failed = true
+                        return
+                    }
+                    password = ""
+                    dismiss()
+                }.disabled(
+                    name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 48
+                        || username.isEmpty || password.isEmpty
+                ).keyboardShortcut(.defaultAction)
+            }
+        }.padding(24).frame(width: 480)
+    }
+}
+private struct FortiOTPView: View {
+    @Environment(AppModel.self) private var model
+    let id: UUID
+    let token: String
+    @State private var code = ""
+    var body: some View {
+        HStack {
+            SecureField("OTP", text: $code).frame(width: 135).textFieldStyle(.roundedBorder)
+                .onSubmit(send)
+            Button("Submit", action: send).disabled(!valid)
+            Text("Expires within 2 min").font(.caption)
+        }
+    }
+    private var valid: Bool {
+        !code.isEmpty && code.count <= 64 && code.utf8.allSatisfy { (48...57).contains($0) }
+    }
+    private func send() {
+        guard valid else { return }
+        model.submitOTP(id, token, code)
+        code = ""
     }
 }

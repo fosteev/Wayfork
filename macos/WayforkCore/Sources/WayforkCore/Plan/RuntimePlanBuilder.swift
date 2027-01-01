@@ -142,6 +142,7 @@ public enum RuntimePlanBuilder {
                         config: config,
                         credentials: secrets.credentials[tunnel.id],
                         keyPassphrase: secrets.keyPassphrases[tunnel.id]))
+                openVPN[openVPN.count - 1].fortinet = tunnel.kind.openVPN?.fortinet
             case .vless(let meta):
                 guard let uuid = secrets.vlessUUIDs[tunnel.id] else {
                     warnings.append(.missingSecret(tunnelID: tunnel.id))

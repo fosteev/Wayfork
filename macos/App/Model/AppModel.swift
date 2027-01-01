@@ -494,6 +494,16 @@ final class AppModel {
         }
     }
 
+    func submitOTP(_ id: UUID, _ token: String, _ code: String) {
+        Task {
+            guard let result = try? await client.submitOTP(id, token, code), result.ok else {
+                Alerts.show(
+                    title: "Cannot submit OTP",
+                    message: "Check the code or reconnect to request another one.")
+                return
+            }
+        }
+    }
     func reconnect(_ tunnelID: UUID) {
         guard client.isConnected else { return }
         Task {
@@ -702,6 +712,11 @@ final class AppModel {
 
     private func handleStatus(_ new: RuntimeStatus) {
         let old = status
+        if let key = new.otpChallenges?.first(where: { status?.otpChallenges?[$0.key] != $0.value }
+        )?.key {
+            expandedTunnelID = UUID(uuidString: key)
+            settingsSection = .tunnels
+        }
         status = new
         syncDiscoveredDNS(new)
         if new.resolverOverride != old?.resolverOverride {
